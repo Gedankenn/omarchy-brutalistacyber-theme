@@ -1,0 +1,366 @@
+face "OPS" {
+  meta { owl: 33; version: "1.0.0" }
+  page: 0
+  padding: 0
+  statusBar: false
+
+  source now = clock every 1m
+  source al = android.alarm
+  source cal = android.calendar
+  source here = android.location
+  source apps = android.apps
+  source n = android.notifications
+  source bat = android.battery
+  source modes = android.modes
+  source st = android.steps
+  source env = android.environment
+  source wx = http(here.granted && here.available && here.lat != null ? "https://wttr.in/${round(here.lat, 2)},${round(here.lon, 2)}?format=j1" : "https://wttr.in/?format=j1") every 30m json timeout 20s status
+
+  let area = wx != null && wx.ok ? wx.out.nearest_area[0] : null
+  let latWx = here.available ? here.lat : area.latitude
+  let lonWx = here.available ? here.lon : area.longitude
+  source rain = http(here.granted && latWx != null && lonWx != null ? "https://api.open-meteo.com/v1/forecast?latitude=${round(num(latWx,0),2)}&longitude=${round(num(lonWx,0),2)}&hourly=precipitation_probability&daily=temperature_2m_min,temperature_2m_max,rain_sum,showers_sum&timezone=auto&forecast_days=7" : null) every 30m json timeout 20s status
+
+  let daily = rain.ok ? rain.out.daily : null
+  let offset = indexOf(daily.time ?? [], fmtTime(now, "yyyy-MM-dd"))
+  let hourNow = num(fmtTime(now, "H"), 0)
+  let probs = rain.out.hourly.precipitation_probability ?? []
+  let ready = here.granted && rain.ok && offset >= 0 && len(probs) >= 24
+  let cur = wx != null && wx.ok ? wx.out.current_condition[0] : null
+  let desk = find(apps ?? [], a => contains(a.package, "clock") || contains(lower(a.name), "relógio"))
+
+  // Deep Work Pomodoro State (persisted across restarts)
+  state focusEnd = 0 persist
+  state focusSessions = 0 persist
+  state focusDay = "" persist
+  state selectedDay = 0
+  let todayStr = fmtTime(now, "yyyy-MM-dd")
+  let focusLeft = focusEnd > now ? focusEnd - now : 0
+  let focusActive = focusLeft > 0
+  at focusEnd {
+    if focusEnd > 0 {
+      focusEnd = 0
+      focusSessions = (focusDay == todayStr ? focusSessions : 0) + 1
+      focusDay = todayStr
+      notify("BRUTALISTACYBER // DEEP WORK", "Sessão de 25 min concluída.")
+    }
+  }
+
+  // How many events and notifications fit above the nav bar on shorter phones
+  let room = (tileHeight ?? 900) - screenInset
+  let maxEvents = room >= 780 ? 3 : room >= 720 ? 2 : 1
+  let maxNotes = room >= 830 ? 3 : room >= 760 ? 2 : 1
+
+  // Palette — BRUTALISTACYBER
+  let bg = "#090A0C"
+  let well = "#050608"
+  let slab = "#131518"
+  let slab2 = "#1B1E24"
+  let slab3 = "#262A32"
+  let rule = "#313640"
+  let ruleHi = "#5C6370"
+  let bone = "#EAE8E0"
+  let ash = "#9298A2"
+  let steel = "#565C68"
+  let sigRed = "#FF2E44"
+  let lime = "#B6FF2E"
+
+  let todayProbs = ready ? take(drop(probs, offset * 24), 24) : []
+  let remProbs = ready ? filter(drop(todayProbs, hourNow), v => v != null) : []
+  let peakToday = len(remProbs) > 0 ? last(sort(remProbs)) : null
+  let peakHour = peakToday != null ? indexOf(drop(todayProbs, hourNow), peakToday) + hourNow : null
+
+  component SecBar(idx, title, sub, acc = "#EAE8E0") {
+    Row { fill: width; background: slab2; border: 1; borderColor: rule; align: center
+      Text { text: idx; background: acc; color: acc == "#FF2E44" ? bone : bg; fontSize: 10; bold: true; padding: [7, 4] }
+      Text { text: title; color: bone; fontSize: 11; bold: true; padding: [8, 4]; weight: 1; maxLines: 1 }
+      if sub != "" { Text { text: sub; color: ash; fontSize: 10; padding: [8, 4]; maxLines: 1 } }
+    }
+  }
+
+  component RainWell(dayIndex, tall) {
+    Canvas { fill: width; height: tall
+      rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+      for r in range(1, 4) { line(1, height * r / 4, width - 1, height * r / 4, stroke: "#181C23", width: 1) }
+      for c in range(1, 6) { line(width * c / 6, 1, width * c / 6, height - 1, stroke: "#14171D", width: 1) }
+      text("100%", 5, 8, size: 8, color: steel)
+      text("50%", 5, height / 2 - 4, size: 8, color: steel)
+
+      let vals = ready ? take(drop(probs, (offset + dayIndex) * 24), 24) : []
+      if len(vals) >= 2 {
+        let padX = 5
+        let gw = width - padX * 2
+        let topY = 8
+        let botY = height - 4
+        let gh = botY - topY
+
+        // Neon area glow under curve
+        let poly = map(range(24), h => [padX + h * gw / 23, botY - clamp(num(vals[h], 0), 0, 100) / 100 * gh]) + [[padX + gw, botY], [padX, botY]]
+        path(poly, closed: true, fill: linear(0, topY, 0, botY, [alpha(cyan, 0.28), alpha(cyan, 0.0)]))
+
+        // Multi-pass phosphor neon curve
+        let pts = map(range(24), h => [padX + h * gw / 23, botY - clamp(num(vals[h], 0), 0, 100) / 100 * gh])
+        path(pts, stroke: alpha(cyan, 0.16), width: 7, cap: round)
+        path(pts, stroke: alpha(cyan, 0.42), width: 3.5, cap: round)
+        path(pts, stroke: cyan, width: 1.8, cap: round)
+        path(pts, stroke: alpha("#FFFFFF", 0.7), width: 0.7, cap: round)
+
+        // Current hour red laser marker on today
+        if dayIndex == 0 {
+          let cx = padX + hourNow * gw / 23
+          line(cx, 2, cx, height - 2, stroke: alpha(sigRed, 0.28), width: 5)
+          line(cx, 2, cx, height - 2, stroke: sigRed, width: 1.6)
+          let bx = cx + 46 > width ? cx - 48 : cx + 3
+          rect(bx, 3, 44, 12, fill: sigRed)
+          text("AGORA", bx + 22, 9, size: 8, bold: true, align: center, color: bone)
+        }
+      }
+    }
+  }
+
+  Column {
+    fill: true
+    background: bg
+    padding: [11, 10]
+    gap: 7
+
+    // Top brutalist chrome
+    Row { fill: width; align: center; gap: 6
+      Text { text: "BRUTALISTACYBER // OPS"; color: bone; bold: true; fontSize: 10; letterSpacing: 1 }
+      Canvas { weight: 1; height: 10
+        for j in range(28) { line(j * width / 28, 10, j * width / 28 + 5, 1, stroke: ruleHi, width: 1) }
+      }
+      Text { text: upper(fmtTime(now, "EEE dd/MM")); color: ash; fontSize: 10; bold: true }
+      Text { text: "01/04"; background: sigRed; color: bone; fontSize: 9; bold: true; padding: [5, 2] }
+    }
+    Box { fill: width; height: 2; background: ruleHi }
+
+    // 1. Asymmetric Hero Bento: 61% Clock Monolith | 39% Temp + Alarm
+    Row { fill: width; gap: 6
+      // Left Monolith
+      Column { weight: 61; background: slab; border: 2; borderColor: ruleHi; padding: [9, 7]; gap: 4
+        onTap: { if desk != null { androidApp(desk.key) } else { calendar("open") } }
+        Row { fill: width; align: center; gap: 6
+          Text { text: "HOJE"; background: bone; color: bg; fontSize: 9; bold: true; padding: [6, 2] }
+          Text { text: upper(area.areaName[0].value ?? (here.granted ? "LOCAL" : "LOCALIZAR +")); color: ash; fontSize: 9; bold: true; weight: 1; maxLines: 1 }
+        }
+        Text { text: fmtTime(now, "HH:mm"); font: mono; fontSize: 52; bold: true; letterSpacing: -3; color: bone; maxLines: 1 }
+        Box { fill: width; height: 1; background: rule }
+        Text { text: "BAT ${bat.level ?? '—'}% · ${modes.wifi ? 'WI-FI' : 'MÓVEL'} · UV ${cur.uvIndex ?? '—'}"; color: ash; fontSize: 9; bold: true; maxLines: 1 }
+      }
+      // Right Stacked Blocks
+      Column { weight: 39; gap: 6
+        // Inverted bone-white current weather slab
+        Column { fill: width; background: bone; padding: [8, 6]; gap: 2
+          onTap: { if !here.granted { location("request") } else { refresh() } }
+          Text { text: "CLIMA ATUAL"; color: steel; fontSize: 9; bold: true }
+          Row { fill: width; align: center; gap: 4
+            Text { text: cur != null ? "${cur.temp_C}°" : "—°"; color: bg; fontSize: 28; bold: true; maxLines: 1 }
+            Column { weight: 1; align: end
+              Text { text: cur != null ? "SENS ${cur.FeelsLikeC}°" : ""; color: bg; fontSize: 9; bold: true; maxLines: 1 }
+              Text { text: cur != null ? "UMID ${cur.humidity}%" : ""; color: steel; fontSize: 9; bold: true; maxLines: 1 }
+            }
+          }
+        }
+        // Alarm mechanical slab
+        Row { fill: width; background: slab2; border: 1; borderColor: ruleHi; align: center
+          onTap: { if al.set { androidApp(al.app) } else if desk != null { androidApp(desk.key) } else { launcher("drawer") } }
+          Box { width: 4; height: 48; background: sigRed }
+          Column { weight: 1; padding: [7, 5]; gap: 1
+            Text { text: "ALARME ↗"; color: ash; fontSize: 9; bold: true }
+            Text { text: al.set ? upper(fmtTime(al.time, "EEE HH:mm")) : "CRIAR +"; color: bone; fontSize: 15; bold: true; maxLines: 1 }
+            Text { text: cur != null ? "VENTO ${cur.windspeedKmph}km/h" : "SEM LEITURA"; color: ash; fontSize: 9; maxLines: 1 }
+          }
+        }
+      }
+    }
+
+    // 2. Radar de Chuva 24h (Neon Phosphor Well)
+    Column { fill: width; gap: 4; onTap: { if ready { selectedDay = 0; screen() } else if !here.granted { location("request") } else { refresh() } }
+      SecBar { idx: "01.A"; title: "RADAR DE CHUVA · 24H"; sub: peakToday != null ? "PICO ${peakToday}% ÀS ${peakHour}H" : "OPEN-METEO" }
+      Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [6, 6]; gap: 3
+        RainWell { dayIndex: 0; tall: 82 }
+        Row { fill: width
+          for h in ["00H", "04H", "08H", "12H", "16H", "20H", "23H"] {
+            Text { text: h; weight: 1; align: center; color: ash; fontSize: 9; bold: true }
+          }
+        }
+      }
+    }
+
+    // 3. 5-Day Locked Brutalist Matrix
+    Row { fill: width; background: rule; gap: 1; border: 1; borderColor: ruleHi
+      for j in range(5) {
+        let d = j + offset
+        let stamp = now + j * 86400
+        let vals = ready ? filter(drop(take(drop(probs, d * 24), 24), j == 0 ? hourNow : 0), v => v != null) : []
+        let pk = len(vals) > 0 ? last(sort(vals)) : null
+        let lo = ready ? daily.temperature_2m_min[d] : wx.out.weather[j].mintempC
+        let hi = ready ? daily.temperature_2m_max[d] : wx.out.weather[j].maxtempC
+        let pcol = pk != null && pk >= 75 ? sigRed : pk != null && pk >= 40 ? cyan : bone
+        Column { weight: 1; background: slab; gap: 3
+          onTap: { if ready { selectedDay = j; screen() } else { refresh() } }
+          Row { fill: width; background: j == 0 ? bone : slab2; padding: [4, 3]; align: center
+            Text { text: j == 0 ? "HOJ" : upper(fmtTime(stamp, "EEE")); color: j == 0 ? bg : ash; fontSize: 9; bold: true; weight: 1; maxLines: 1 }
+            Text { text: fmtTime(stamp, "dd"); color: j == 0 ? bg : bone; fontSize: 10; bold: true }
+          }
+          Column { fill: width; padding: [5, 4]; gap: 3
+            Text { text: pk != null ? "${pk}%" : "—"; color: pcol; fontSize: 13; bold: true; maxLines: 1 }
+            Canvas { fill: width; height: 5
+              rect(0, 0, width, height, fill: slab3)
+              if pk != null && pk > 0 {
+                let bw = width * pk / 100
+                if pk >= 40 { rect(0, 0, bw, height, fill: alpha(pcol, 0.35)) }
+                rect(0, 1, bw, height - 2, fill: pcol)
+              }
+            }
+            Row { fill: width
+              Text { text: lo != null ? "${round(num(lo,0))}°" : "—"; color: ash; fontSize: 10; weight: 1 }
+              Text { text: hi != null ? "${round(num(hi,0))}°" : "—"; color: bone; fontSize: 10; bold: true }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Agenda Swiss Table
+    SecBar { idx: "01.B"; title: "AGENDA // 14 DIAS"; sub: "CALENDÁRIO ↗" }
+    Column { fill: width; background: slab; border: 1; borderColor: ruleHi
+      if !cal.granted {
+        Text { text: "PERMITIR CALENDÁRIO ↗"; color: bone; bold: true; fontSize: 11; padding: 10; onTap: calendar("request") }
+      } else if len(cal.events) == 0 {
+        Text { text: "AGENDA LIVRE   +"; color: ash; bold: true; fontSize: 11; padding: 10; onTap: calendar("open") }
+      } else {
+        let uniq = filter(cal.events, e => find(cal.events, d => d.start == e.start && d.end == e.end && d.title == e.title && d.allDay == e.allDay).id == e.id)
+        for e in take(uniq, maxEvents) key e.id {
+          let isFirst = e.id == uniq[0].id
+          Row { fill: width; align: center; border: 1; borderColor: rule; onTap: calendar("open", e)
+            Text { text: fmtTime(e.start, e.allDay ? "dd/MM" : "HH:mm"); width: 58; align: center; background: isFirst ? sigRed : slab2; color: bone; bold: true; fontSize: 11; padding: [4, 7] }
+            Text { text: e.title != "" ? e.title : "Sem título"; color: bone; weight: 1; maxLines: 1; fontSize: 12; bold: true; padding: [8, 6] }
+            Text { text: fmtTime(e.start, "dd/MM"); color: steel; fontSize: 9; bold: true; padding: [6, 6] }
+          }
+        }
+      }
+    }
+
+    // 5. Asymmetric Bottom Bento: 64% Avisos | 36% Deep Work & Activity/Light
+    SecBar { idx: "01.C"; title: "AVISOS · FOCO · DADOS"; sub: n.available ? "${n.count} ATIVOS" : "PERMITIR"; acc: sigRed }
+    Row { fill: width; gap: 6; align: start
+      // Left 64%: Avisos
+      Column { weight: 64; background: slab; border: 1; borderColor: ruleHi
+        if !n.available {
+          Text { text: "PERMITIR NOTIFICAÇÕES ↗"; color: bone; fontSize: 11; bold: true; padding: 10; onTap: notification("open", "") }
+        } else if len(n.items) == 0 {
+          Column { fill: true; justify: center; padding: 10
+            Text { text: "ZERO AVISOS PENDENTES"; color: steel; fontSize: 11; bold: true }
+            Text { text: "Sistema limpo."; color: ash; fontSize: 10 }
+          }
+        } else {
+          for m in take(n.items, maxNotes) key m.key {
+            let owner = find(apps ?? [], a => a.package == m.package)
+            Row { fill: width; align: center; gap: 6; padding: [6, 6]; border: 1; borderColor: rule
+              Row { weight: 1; align: center; gap: 6; onTap: notification("open", m.key)
+                Box { size: 26; background: slab2; border: 1; borderColor: ruleHi; align: center
+                  Image { src: owner != null ? "mask:a:${owner.key}" : m.icon; size: 18; tint: owner != null ? bone : null; label: m.app }
+                }
+                Column { weight: 1; gap: 1
+                  Text { text: m.title != "" ? m.title : m.app; color: bone; bold: true; fontSize: 11; maxLines: 1 }
+                  Text { text: m.text != "" ? m.text : fmtTime(m.time, "HH:mm"); color: ash; fontSize: 10; maxLines: 1 }
+                }
+              }
+              if m.clearable {
+                Box { size: 26; background: slab2; border: 1; borderColor: rule; align: center; onTap: notification("dismiss", m.key)
+                  Text { text: "×"; color: ash; fontSize: 15; bold: true; align: center; fill: width }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Right 36%: Stacked Deep Work + Steps/Environment
+      Column { weight: 36; gap: 6
+        // Deep Work Pomodoro Slab
+        Column { fill: width; background: slab2; border: 2; borderColor: ruleHi; gap: 4
+          Text { text: "DEEP WORK"; fill: width; background: bone; color: bg; fontSize: 9; bold: true; padding: [7, 3] }
+          Column { fill: width; padding: [7, 5]; gap: 4
+            Text { text: focusActive ? fmtTime(focusLeft, "mm:ss", "UTC") : "25:00"; color: focusActive ? cyan : bone; fontSize: 24; bold: true; maxLines: 1 }
+            Text { text: "${focusDay == todayStr ? focusSessions : 0} SESSÕES HOJE"; color: ash; fontSize: 9; bold: true }
+            Text {
+              text: focusActive ? "■ PARAR" : "▶ INICIAR"
+              fill: width; align: center; background: focusActive ? slab3 : sigRed; color: bone; bold: true; fontSize: 10; padding: [0, 6]
+              onTap: {
+                if focusActive { focusEnd = 0 } else { focusEnd = now + 1500; haptic() }
+              }
+            }
+          }
+        }
+        // Steps (if available) OR Ambient Environment / Battery Fallback
+        Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [7, 6]; gap: 3
+          onTap: { if st.available && !st.granted { steps("request") } else if !st.available { launcher("page:2") } }
+          if st.available {
+            Text { text: "PASSOS HOJE"; color: ash; fontSize: 9; bold: true }
+            Text { text: st.granted ? fmtNum(st.today) : "ATIVAR +"; color: bone; fontSize: 19; bold: true; maxLines: 1 }
+            let spct = st.granted ? min(100, round(st.today / 80)) : 0
+            Text { text: "META 8K · ${spct}%"; color: cyan; fontSize: 9; bold: true }
+            Canvas { fill: width; height: 7
+              for k in range(12) {
+                let on = k < round(spct * 0.12)
+                rect(k * width / 12, 0, width / 12 - 2, height, fill: on ? cyan : slab3)
+              }
+            }
+          } else {
+            Text { text: "ENERGIA · LUX"; color: ash; fontSize: 9; bold: true }
+            Text { text: "${bat.level ?? '—'}% · ${bat.temp != null ? round(bat.temp, 0) : '—'}°"; color: bone; fontSize: 16; bold: true; maxLines: 1 }
+            Text { text: env != null && env.light != null ? "LUZ ${round(env.light)} lux" : (bat.charging ? "CARREGANDO" : "EM BATERIA"); color: cyan; fontSize: 9; bold: true; maxLines: 1 }
+            Canvas { fill: width; height: 7
+              let bp = bat.level ?? 0
+              for k in range(12) {
+                let on = k < round(bp * 0.12)
+                rect(k * width / 12, 0, width / 12 - 2, height, fill: on ? (bp <= 20 ? sigRed : lime) : slab3)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    Spacer { weight: 1 }
+
+    // Bottom Locked Mechanical Nav Bar
+    Row { fill: width; background: ruleHi; gap: 1; border: 2; borderColor: ruleHi
+      Column { weight: 1; background: bone; onTap: launcher("page:0")
+        Box { fill: width; height: 3; background: sigRed }
+        Text { text: "01 OPS"; fill: width; align: center; color: bg; bold: true; fontSize: 11; padding: [0, 7] }
+      }
+      Text { text: "02 IA·ENG"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 11; padding: [0, 9]; onTap: launcher("page:1") }
+      Text { text: "03 SYS·NET"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 11; padding: [0, 9]; onTap: launcher("page:2") }
+      Text { text: "04 DECK"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 11; padding: [0, 9]; onTap: launcher("page:3") }
+    }
+    Spacer { height: screenInset }
+  }
+
+  screen {
+    title: "BRUTALISTACYBER // RADAR 7 DIAS"
+    Column { fill: true; scroll: true; background: bg; padding: 12; gap: 10
+      SecBar { idx: "01.A"; title: "PROBABILIDADE DE CHUVA POR HORA"; sub: "OPEN-METEO · 30M"; acc: sigRed }
+      if ready {
+        for j in [selectedDay] + filter(range(7), k => k != selectedDay) {
+          let d = offset + j
+          let vals = drop(take(drop(probs, d * 24), 24), j == 0 ? hourNow : 0)
+          let valid = filter(vals, x => x != null)
+          let peak = len(valid) > 0 ? last(sort(valid)) : null
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: 9; gap: 5
+            Row { fill: width; align: center
+              Text { text: j == 0 ? "HOJE" : upper(fmtTime(now + j * 86400, "EEE dd/MM")); color: j == 0 ? sigRed : bone; fontSize: 13; bold: true; weight: 1 }
+              Text { text: daily.rain_sum[d] != null ? "${round(daily.rain_sum[d] + num(daily.showers_sum[d], 0), 1)} mm" : "—"; color: cyan; fontSize: 12; bold: true }
+            }
+            RainWell { dayIndex: j; tall: 64 }
+            Text { text: peak == null ? "Sem leitura" : "Pico de ${peak}% às ${indexOf(vals, peak) + (j == 0 ? hourNow : 0)}h"; color: ash; fontSize: 11; bold: true }
+          }
+        }
+      }
+      Text { text: "ATUALIZAR ↻"; fill: width; align: center; background: bone; color: bg; bold: true; padding: 11; onTap: refresh() }
+    }
+  }
+}

@@ -1,0 +1,1283 @@
+widget "DECK" {
+  meta { owl: 33; version: "2.0.0" }
+  page: 3
+  padding: 0
+  size: 6x10
+  fps: med.playing ? 12 : 1
+
+  source now = clock every 1m
+  source apps = android.apps
+  source recent = android.recent
+  source notif = android.notifications
+  source sys = android.system every 30s
+  source med = android.media
+  source vol = android.volume
+  source modes = android.modes
+  source sh = cmd("python3 ~/.local/lib/brutalistacyber/eng.py shell") every 15s json timeout 10s optional
+  source u = cmd("python3 ~/.local/lib/brutalistacyber/eng.py usage") every 30s json timeout 8s optional
+
+  state usageTab = "freq"
+  state freqRange = "today"
+  state histDay = 13
+  state focusApp = ""
+  state seenLast = {} persist
+  state dailyApps = {} persist
+  state dailyHourApps = {} persist
+  state hourAppsSeeded = false persist
+  state recHourAppsSeeded = false persist
+  state dailyNotifs = {} persist
+  state notifDay = "" persist
+  state notifSeen = [] persist
+  state notifCounts = {} persist
+
+  when !hourAppsSeeded && now != null && len(apps ?? []) > 0 {
+    let cutoff = now - 14 * 86400
+    let validDays = map(range(14), j => fmtTime(now - (13 - j) * 86400, "yyyy-MM-dd"))
+    let src = filter(apps, a => a.last != null && a.last >= cutoff && a.name != null && a.name != "")
+    let nextHourApps = reduce(src, (acc, a) => set(
+      acc,
+      fmtTime(a.last, "yyyy-MM-dd"),
+      set(
+        get(acc, fmtTime(a.last, "yyyy-MM-dd"), {}),
+        "h" + fmtTime(a.last, "H"),
+        set(
+          get(get(acc, fmtTime(a.last, "yyyy-MM-dd"), {}), "h" + fmtTime(a.last, "H"), {}),
+          a.name,
+          get(get(get(acc, fmtTime(a.last, "yyyy-MM-dd"), {}), "h" + fmtTime(a.last, "H"), {}), a.name, 0) + 1
+        )
+      )
+    ), dailyHourApps)
+    dailyHourApps = reduce(validDays, (acc, d) => get(nextHourApps, d, null) != null ? set(acc, d, get(nextHourApps, d, {})) : acc, {})
+    hourAppsSeeded = true
+  }
+
+  when !recHourAppsSeeded && now != null && len(recent ?? []) > 0 {
+    let cutoff = now - 14 * 86400
+    let validDays = map(range(14), j => fmtTime(now - (13 - j) * 86400, "yyyy-MM-dd"))
+    let src = filter(recent, r => r.kind != "android" && r.last != null && r.last >= cutoff && r.name != null && r.name != "")
+    let nextHourApps = reduce(src, (acc, r) => set(
+      acc,
+      fmtTime(r.last, "yyyy-MM-dd"),
+      set(
+        get(acc, fmtTime(r.last, "yyyy-MM-dd"), {}),
+        "h" + fmtTime(r.last, "H"),
+        set(
+          get(get(acc, fmtTime(r.last, "yyyy-MM-dd"), {}), "h" + fmtTime(r.last, "H"), {}),
+          r.name,
+          get(get(get(acc, fmtTime(r.last, "yyyy-MM-dd"), {}), "h" + fmtTime(r.last, "H"), {}), r.name, 0) + 1
+        )
+      )
+    ), dailyHourApps)
+    dailyHourApps = reduce(validDays, (acc, d) => get(nextHourApps, d, null) != null ? set(acc, d, get(nextHourApps, d, {})) : acc, {})
+    recHourAppsSeeded = true
+  }
+
+  on apps first {
+    if now != null && value != null {
+      let cutoff = now - 14 * 86400
+      let validDays = map(range(14), j => fmtTime(now - (13 - j) * 86400, "yyyy-MM-dd"))
+      let fresh = filter(value, a => a.last != null && a.last >= cutoff && a.name != null && a.name != "" && a.last > get(seenLast, a.key, 0))
+      if len(fresh) > 0 {
+        let nextSeen = reduce(fresh, (acc, a) => set(acc, a.key, a.last), seenLast)
+        let nextDaily = reduce(fresh, (acc, a) => set(
+          acc,
+          fmtTime(a.last, "yyyy-MM-dd"),
+          set(
+            get(acc, fmtTime(a.last, "yyyy-MM-dd"), {}),
+            a.name,
+            get(get(acc, fmtTime(a.last, "yyyy-MM-dd"), {}), a.name, 0) + 1
+          )
+        ), dailyApps)
+        let nextHourApps = reduce(fresh, (acc, a) => set(
+          acc,
+          fmtTime(a.last, "yyyy-MM-dd"),
+          set(
+            get(acc, fmtTime(a.last, "yyyy-MM-dd"), {}),
+            "h" + fmtTime(a.last, "H"),
+            set(
+              get(get(acc, fmtTime(a.last, "yyyy-MM-dd"), {}), "h" + fmtTime(a.last, "H"), {}),
+              a.name,
+              get(get(get(acc, fmtTime(a.last, "yyyy-MM-dd"), {}), "h" + fmtTime(a.last, "H"), {}), a.name, 0) + 1
+            )
+          )
+        ), dailyHourApps)
+        seenLast = nextSeen
+        dailyApps = reduce(validDays, (acc, d) => get(nextDaily, d, null) != null ? set(acc, d, get(nextDaily, d, {})) : acc, {})
+        dailyHourApps = reduce(validDays, (acc, d) => get(nextHourApps, d, null) != null ? set(acc, d, get(nextHourApps, d, {})) : acc, {})
+      }
+    }
+  }
+
+  on recent first {
+    if now != null && value != null {
+      let cutoff = now - 14 * 86400
+      let validDays = map(range(14), j => fmtTime(now - (13 - j) * 86400, "yyyy-MM-dd"))
+      let fresh = filter(value, r => r.kind != "android" && r.last != null && r.last >= cutoff && r.name != null && r.name != "" && r.last > get(seenLast, r.key, 0))
+      if len(fresh) > 0 {
+        let nextSeen = reduce(fresh, (acc, r) => set(acc, r.key, r.last), seenLast)
+        let nextDaily = reduce(fresh, (acc, r) => set(
+          acc,
+          fmtTime(r.last, "yyyy-MM-dd"),
+          set(
+            get(acc, fmtTime(r.last, "yyyy-MM-dd"), {}),
+            r.name,
+            get(get(acc, fmtTime(r.last, "yyyy-MM-dd"), {}), r.name, 0) + 1
+          )
+        ), dailyApps)
+        let nextHourApps = reduce(fresh, (acc, r) => set(
+          acc,
+          fmtTime(r.last, "yyyy-MM-dd"),
+          set(
+            get(acc, fmtTime(r.last, "yyyy-MM-dd"), {}),
+            "h" + fmtTime(r.last, "H"),
+            set(
+              get(get(acc, fmtTime(r.last, "yyyy-MM-dd"), {}), "h" + fmtTime(r.last, "H"), {}),
+              r.name,
+              get(get(get(acc, fmtTime(r.last, "yyyy-MM-dd"), {}), "h" + fmtTime(r.last, "H"), {}), r.name, 0) + 1
+            )
+          )
+        ), dailyHourApps)
+        seenLast = nextSeen
+        dailyApps = reduce(validDays, (acc, d) => get(nextDaily, d, null) != null ? set(acc, d, get(nextDaily, d, {})) : acc, {})
+        dailyHourApps = reduce(validDays, (acc, d) => get(nextHourApps, d, null) != null ? set(acc, d, get(nextHourApps, d, {})) : acc, {})
+      }
+    }
+  }
+
+  on notif first {
+    if now != null && value != null && value.available {
+      let day = fmtTime(now, "yyyy-MM-dd")
+      let validDays = map(range(14), j => fmtTime(now - (13 - j) * 86400, "yyyy-MM-dd"))
+      let baseCounts = notifDay == day ? notifCounts : {}
+      let baseSeen = notifDay == day ? notifSeen : []
+      let items = value.items ?? []
+      let fresh = filter(items, m => m.app != null && m.app != "" && !contains(baseSeen, "${m.key}@${m.time}"))
+      if notifDay != day || len(fresh) > 0 {
+        let nextCounts = reduce(fresh, (acc, m) => set(acc, m.app, get(acc, m.app, 0) + 1), baseCounts)
+        let nextSeen = take(map(fresh, m => "${m.key}@${m.time}") + baseSeen, 200)
+        let mergedNotifs = set(dailyNotifs, day, sum(values(nextCounts)))
+        notifDay = day
+        notifCounts = nextCounts
+        notifSeen = nextSeen
+        dailyNotifs = reduce(validDays, (acc, d) => get(mergedNotifs, d, null) != null ? set(acc, d, get(mergedNotifs, d, 0)) : acc, {})
+      }
+    }
+  }
+
+  let todayStr = now != null ? fmtTime(now, "yyyy-MM-dd") : ""
+  let ranked = sortBy(apps ?? [], a => -(a.score ?? 0))
+  let heroA = ranked[0]
+  let heroB = ranked[1]
+  let gridApps = take(drop(ranked, 2), 7)
+
+  // App activity telemetry (screen)
+  let usedApps = filter(ranked, a => (a.score ?? 0) > 0)
+  let totalScore = max(0.001, sum(usedApps, a => a.score ?? 0))
+  let topScore = max(0.001, usedApps[0].score ?? 1)
+  let top8 = take(usedApps, 8)
+  let openedToday = count(apps ?? [], a => a.last != null && todayStr != "" && fmtTime(a.last, "yyyy-MM-dd") == todayStr)
+  let opened7d = count(apps ?? [], a => a.last != null && now != null && (now - a.last) <= 604800)
+  let recentTimeline = len(recent ?? []) > 0 ? take(recent, 20) : take(sortBy(filter(apps ?? [], a => a.last != null), a => -a.last), 20)
+  let wellbeing = find(apps ?? [], a => contains(lower(a.package ?? ""), "wellbeing") || contains(lower(a.package ?? ""), "forest") || contains(lower(a.name ?? ""), "bem-estar") || contains(lower(a.name ?? ""), "wellbeing"))
+
+  let liveNotifGroups = groupBy(filter(notif.items ?? [], m => m.app != null && m.app != ""), m => m.app)
+  let liveNotifList = map(keys(liveNotifGroups), k => {app: k, count: len(get(liveNotifGroups, k, []))})
+  let savedNotifList = notifDay == todayStr ? map(keys(notifCounts), k => {app: k, count: get(notifCounts, k, 0)}) : []
+  let notifRank = sortBy(len(savedNotifList) > 0 ? savedNotifList : liveNotifList, x => -x.count)
+  let notifTotal = sum(notifRank, x => x.count)
+  let notifPeak = max(1, notifRank[0].count ?? 1)
+
+  // 14-day daily history derivations
+  let dayStamps = now != null ? map(range(14), j => now - (13 - j) * 86400) : []
+  let dayKeys = map(dayStamps, ts => fmtTime(ts, "yyyy-MM-dd"))
+  let dayMaps = map(dayKeys, k => get(dailyApps, k, {}))
+  let dayOpens = map(dayMaps, m => sum(values(m)))
+  let dayUniques = map(dayMaps, m => len(keys(m)))
+  let dayNotifVals = map(range(len(dayKeys)), j => j == 13 ? max(get(dailyNotifs, dayKeys[j], 0), notifTotal) : get(dailyNotifs, dayKeys[j], 0))
+  let dailyPeak = max(1, last(sort(dayOpens)) ?? 1)
+  let histTotalOpens = sum(dayOpens)
+  let histActiveDays = count(dayOpens, v => v > 0)
+  let peakDayIdx = indexOf(dayOpens, last(sort(dayOpens)) ?? 0)
+  let peakDayLabel = peakDayIdx >= 0 && len(dayStamps) > peakDayIdx ? fmtTime(dayStamps[peakDayIdx], "dd/MM") : "—"
+  let selIdx = clamp(histDay, 0, max(0, len(dayKeys) - 1))
+  let selStamp = len(dayStamps) > selIdx ? dayStamps[selIdx] : now
+  let selDayKey = len(dayKeys) > selIdx ? dayKeys[selIdx] : todayStr
+  let selDayShort = selStamp != null ? fmtTime(selStamp, "dd/MM") : "—"
+  let selMap = len(dayMaps) > selIdx ? dayMaps[selIdx] : {}
+  let selOpens = len(dayOpens) > selIdx ? dayOpens[selIdx] : 0
+  let selUnique = len(dayUniques) > selIdx ? dayUniques[selIdx] : 0
+  let selNotifs = len(dayNotifVals) > selIdx ? dayNotifVals[selIdx] : 0
+  let selDayList = sortBy(
+    map(keys(selMap), k => {
+      app: k,
+      count: get(selMap, k, 0),
+      score: (find(apps ?? [], a => lower(a.name) == lower(k)).score ?? find(recent ?? [], r => lower(r.name) == lower(k)).score ?? 0)
+    }),
+    x => -(x.count * 100000 + x.score)
+  )
+  let selDayPeak = max(1, selDayList[0].count ?? 1)
+
+  // Hourly per-app activity (00h..23h) for today and selected day
+  let curHour = now != null ? num(fmtTime(now, "H"), 0) : 0
+  let curMin = now != null ? num(fmtTime(now, "m"), 0) : 0
+
+  let todayAppsMap = get(dailyApps, todayStr, {})
+  let todayDayList = sortBy(
+    map(keys(todayAppsMap), k => {
+      app: k,
+      count: get(todayAppsMap, k, 0),
+      score: (find(apps ?? [], a => lower(a.name) == lower(k)).score ?? find(recent ?? [], r => lower(r.name) == lower(k)).score ?? 0)
+    }),
+    x => -(x.count * 100000 + x.score)
+  )
+  let todayLegend = take(map(todayDayList, x => {app: x.app, val: x.count}), 6)
+  let todayLegendNames = map(todayLegend, x => x.app)
+  let todayHourAppsMap = get(dailyHourApps, todayStr, {})
+  let todayHourTotals = map(range(24), h => sum(values(get(todayHourAppsMap, "h${h}", {}))))
+  let todayHourMax = last(sort(todayHourTotals)) ?? 0
+  let todayHourPeak = max(1, todayHourMax)
+  let todayPeakH = todayHourMax > 0 ? indexOf(todayHourTotals, todayHourMax) : null
+  let todayTotalOpens = sum(todayHourTotals)
+  let todayUniqueCount = len(keys(todayAppsMap))
+
+  let selLegend = take(map(selDayList, x => {app: x.app, val: x.count}), 6)
+  let selLegendNames = map(selLegend, x => x.app)
+  let selHourAppsMap = get(dailyHourApps, selDayKey, {})
+  let selHourTotals = map(range(24), h => sum(values(get(selHourAppsMap, "h${h}", {}))))
+  let selHourMax = last(sort(selHourTotals)) ?? 0
+  let selHourPeak = max(1, selHourMax)
+  let selPeakH = selHourMax > 0 ? indexOf(selHourTotals, selHourMax) : null
+  let selTotalOpens = sum(selHourTotals)
+
+  // Real Android UsageStatsManager bridge (BrutalistUsage.apk -> 127.0.0.1:18765)
+  let bridgeApp = find(apps ?? [], a => a.package == "br.brutalistacyber.usage")
+  let uDays = u.days ?? []
+  let hasUsage = u != null && u.granted == true && len(uDays) == 14
+  let uTodayObj = hasUsage ? uDays[13] : null
+  let uTodayApps = uTodayObj.apps ?? []
+  let uWeekApps = u.weekApps ?? []
+  let uFreqList = freqRange == "week" ? uWeekApps : uTodayApps
+  let uFreqTotal = max(1, freqRange == "week" ? (u.weekTotalSec ?? 0) : (u.todaySec ?? 0))
+  let uFreqTop = max(1, uFreqList[0].sec ?? 1)
+  let uFreqTop8 = take(uFreqList, 8)
+
+  let uDaySecs = map(uDays, d => d.totalSec ?? 0)
+  let uPeakDaySec = last(sort(uDaySecs)) ?? 0
+  let uDailyPeak = max(60, uPeakDaySec)
+  let uTotal14dSec = sum(uDaySecs)
+  let uActive14d = count(uDaySecs, s => s > 0)
+  let uAvg14dSec = uActive14d > 0 ? round(uTotal14dSec / uActive14d) : 0
+  let uPeakDayIdx = indexOf(uDaySecs, uPeakDaySec)
+  let uPeakDayLabel = uPeakDayIdx >= 0 && len(dayStamps) > uPeakDayIdx ? fmtTime(dayStamps[uPeakDayIdx], "dd/MM") : "—"
+
+  let uSelObj = hasUsage && len(uDays) > selIdx ? uDays[selIdx] : null
+  let uSelApps = uSelObj.apps ?? []
+  let uSelTotalSec = uSelObj.totalSec ?? 0
+  let uSelAppPeak = max(1, uSelApps[0].sec ?? 1)
+  let uSelHours = uSelObj.hours ?? {}
+  let uSelHourTotals = map(range(24), h => sum(values(get(uSelHours, "h${h}", {}))))
+  let uSelHourMax = last(sort(uSelHourTotals)) ?? 0
+  let uSelHourPeak = max(1, uSelHourMax)
+  let uSelPeakH = uSelHourMax > 0 ? indexOf(uSelHourTotals, uSelHourMax) : null
+  let uSelLegend = take(map(uSelApps, a => {app: a.name, val: a.sec}), 6)
+  let uSelLegendNames = map(uSelLegend, x => x.app)
+
+  let uTodayHours = uTodayObj.hours ?? {}
+  let uTodayHourTotals = map(range(24), h => sum(values(get(uTodayHours, "h${h}", {}))))
+  let uTodayHourMax = last(sort(uTodayHourTotals)) ?? 0
+  let uTodayHourPeak = max(1, uTodayHourMax)
+  let uTodayPeakH = uTodayHourMax > 0 ? indexOf(uTodayHourTotals, uTodayHourMax) : null
+  let uTodayLegend = take(map(uTodayApps, a => {app: a.name, val: a.sec}), 6)
+  let uTodayLegendNames = map(uTodayLegend, x => x.app)
+
+  let btOut = vol.output.type == "bluetooth"
+  let outTitle = btOut ? upper(vol.output.name ?? "BLUETOOTH") : upper(vol.output.type ?? "SPEAKER")
+  let outBat = btOut && vol.output.battery != null ? " · ${vol.output.battery}%" : ""
+  let progPct = med.duration != null && med.duration > 0 ? clamp(100 * num(med.position, 0) / med.duration, 0, 100) : 0
+
+  // Palette — BRUTALISTACYBER
+  let bg = "#090A0C"
+  let well = "#050608"
+  let slab = "#131518"
+  let slab2 = "#1B1E24"
+  let slab3 = "#262A32"
+  let rule = "#313640"
+  let ruleHi = "#5C6370"
+  let bone = "#EAE8E0"
+  let ash = "#9298A2"
+  let steel = "#565C68"
+  let sigRed = "#FF2E44"
+  let lime = "#B6FF2E"
+  let amber = "#FFB000"
+  let barTones = [sigRed, cyan, lime, amber, bone, "#A78BFA", "#FF6B81", ash]
+  let dialPalette = [sigRed, cyan, lime, amber, "#A78BFA", "#FF6B9D", ash]
+
+  component SecBar(idx, title, sub, acc = "#EAE8E0") {
+    Row { fill: width; background: slab2; border: 1; borderColor: rule; align: center
+      Text { text: idx; background: acc; color: acc == "#FF2E44" ? bone : bg; fontSize: 9; bold: true; padding: [6, 3] }
+      Text { text: title; color: bone; fontSize: 10; bold: true; padding: [7, 3]; weight: 1; maxLines: 1 }
+      if sub != "" { Text { text: sub; color: ash; fontSize: 9; padding: [7, 3]; maxLines: 1 } }
+    }
+  }
+
+  component RadialClock24h(hourAppsMap, peakVal, totalVal, uniqueCount, peakH, legend, legendNames, dayLabel, isToday, isTime = false) {
+    Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [8, 7]; gap: 7
+      Canvas { fill: width; height: 274
+        rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+        // Brutalist corner scope registration marks
+        line(6, 6, 15, 6, stroke: ruleHi, width: 1.2)
+        line(6, 6, 6, 15, stroke: ruleHi, width: 1.2)
+        line(width - 6, 6, width - 15, 6, stroke: ruleHi, width: 1.2)
+        line(width - 6, 6, width - 6, 15, stroke: ruleHi, width: 1.2)
+        line(6, height - 6, 15, height - 6, stroke: ruleHi, width: 1.2)
+        line(6, height - 6, 6, height - 15, stroke: ruleHi, width: 1.2)
+        line(width - 6, height - 6, width - 15, height - 6, stroke: ruleHi, width: 1.2)
+        line(width - 6, height - 6, width - 6, height - 15, stroke: ruleHi, width: 1.2)
+        text(isTime ? "24H // TEMPO REAL" : "24H // RADIAL", 14, 15, size: 7.5, bold: true, color: isTime ? lime : steel)
+        text(focusApp != "" ? "FILTRO: ${upper(take(focusApp, 12))}" : (peakH != null ? "PICO ${peakH}H" : "00H–23H"), width - 14, 15, size: 7.5, bold: true, align: end, color: focusApp != "" ? lime : cyan)
+
+        let cx = width / 2
+        let cy = height / 2 + 4
+        let rMax = min(width, height) / 2 - 28
+        let rIn = rMax * 0.40
+        let barSpan = rMax - rIn - 4
+
+        // Concentric radar grid rings
+        circle(cx, cy, rMax, stroke: "#232833", width: 1)
+        circle(cx, cy, rIn + barSpan * 0.5, stroke: "#181C24", width: 1)
+        circle(cx, cy, rIn, stroke: ruleHi, width: 1.2)
+
+        // 24 radial spokes & perimeter ticks
+        for h in range(24) {
+          let deg = h * 15
+          rotate(deg, cx, cy) {
+            line(cx, cy - rIn, cx, cy - rMax, stroke: h % 6 == 0 ? "#1F242E" : "#12151B", width: 1)
+            let tickLen = h % 6 == 0 ? 5.5 : h % 3 == 0 ? 3.5 : 2
+            line(cx, cy - rMax, cx, cy - rMax - tickLen, stroke: h % 6 == 0 ? bone : h % 3 == 0 ? ruleHi : rule, width: h % 6 == 0 ? 1.5 : 1)
+          }
+        }
+
+        // Cardinal 24h numerals around the outer ring (00, 03, 06, 09, 12, 15, 18, 21)
+        for m in range(8) {
+          let hr = m * 3
+          let ang = rad(hr * 15)
+          let lr = rMax + 14
+          let lx = cx + lr * sin(ang)
+          let ly = cy - lr * cos(ang)
+          let lbl = hr < 10 ? "0${hr}" : "${hr}"
+          text(lbl, lx, ly, size: hr % 6 == 0 ? 9 : 8, bold: hr % 6 == 0, align: center, color: hr % 6 == 0 ? bone : ash)
+        }
+
+        // Stacked radial bars per app for each of the 24 hours
+        for h in range(24) {
+          let hMap = get(hourAppsMap, "h${h}", {})
+          let hKeys = keys(hMap)
+          let hTotal = sum(values(hMap))
+          rotate(h * 15, cx, cy) {
+            if hTotal <= 0 {
+              rect(cx - 2.2, cy - rIn - 2.5, 4.4, 2, fill: slab3)
+            } else {
+              let hApps = sortBy(hKeys, nm => indexOf(legendNames, nm) >= 0 ? indexOf(legendNames, nm) : 99)
+              for k in range(len(hApps)) {
+                let nm = hApps[k]
+                let cnt = get(hMap, nm, 0)
+                let before = sum(take(hApps, k), x => get(hMap, x, 0))
+                let r0 = rIn + 2.5 + (before / peakVal) * (barSpan - 4)
+                let r1 = rIn + 2.5 + ((before + cnt) / peakVal) * (barSpan - 4)
+                let segH = max(3, r1 - r0 - 1.6)
+                let lIdx = indexOf(legendNames, nm)
+                let baseCol = lIdx >= 0 ? (dialPalette[lIdx] ?? ash) : ash
+                let active = focusApp == "" || focusApp == nm
+                let col = active ? baseCol : alpha(baseCol, 0.16)
+                if active {
+                  rect(cx - 4.2, cy - r1, 8.4, segH, fill: alpha(baseCol, 0.28))
+                }
+                rect(cx - 3.0, cy - r1, 6.0, segH, fill: col)
+                if active {
+                  rect(cx - 3.0, cy - r1, 6.0, 1.2, fill: alpha(bone, 0.85))
+                }
+              }
+            }
+          }
+        }
+
+        // Live red AGORA radar hand (today only)
+        if isToday {
+          let nowDeg = (curHour + curMin / 60) * 15
+          arc(cx, cy, rMax, nowDeg - 16, 16, fill: alpha(sigRed, 0.08))
+          rotate(nowDeg, cx, cy) {
+            line(cx, cy - rIn + 1, cx, cy - rMax - 4, stroke: alpha(sigRed, 0.35), width: 4)
+            line(cx, cy - rIn + 1, cx, cy - rMax - 4, stroke: sigRed, width: 1.5)
+            circle(cx, cy - rMax - 4, 2.5, fill: sigRed)
+          }
+        }
+
+        // Center hub telemetry readout
+        circle(cx, cy, rIn - 1, fill: bg, stroke: ruleHi, width: 1.5)
+        let focusTotal = focusApp != "" ? sum(range(24), h => get(get(hourAppsMap, "h${h}", {}), focusApp, 0)) : totalVal
+        let centerTxt = isTime ? (focusTotal >= 60 ? fmtDuration(focusTotal) : "${focusTotal}s") : "${focusTotal}"
+        text(focusApp != "" ? upper(take(focusApp, 9)) : dayLabel, cx, cy - 16, size: 7.5, bold: true, align: center, color: ash)
+        text(centerTxt, cx, cy + 1, size: isTime ? 15 : 22, bold: true, align: center, color: focusApp != "" ? lime : bone)
+        text(focusApp != "" ? (isTime ? "NO DIA" : "ABERTURAS") : "${uniqueCount} APPS", cx, cy + 16, size: 7.5, bold: true, align: center, color: cyan)
+      }
+
+      // Interactive Color-Coded Per-App Legend (tap a chip to isolate its bars on the 24h dial)
+      if len(legend) > 0 {
+        Grid { columns: 2; gap: 4
+          for i in range(len(legend)) {
+            let item = legend[i]
+            let col = dialPalette[i] ?? ash
+            let isFoc = focusApp == item.app
+            let valTxt = isTime ? (item.val >= 60 ? fmtDuration(item.val) : "${item.val}s") : "${item.val}×"
+            Row { fill: width; background: isFoc ? slab2 : bg; border: 1; borderColor: isFoc ? col : rule; align: center; gap: 6; padding: [5, 5]
+              onTap: { focusApp = isFoc ? "" : item.app; haptic("light") }
+              Box { width: 4; height: 16; background: col }
+              Text { text: item.app; color: isFoc ? bone : (focusApp == "" ? bone : steel); fontSize: 9; bold: true; weight: 1; maxLines: 1 }
+              Text { text: valTxt; color: isFoc || focusApp == "" ? col : steel; fontSize: 9; bold: true }
+            }
+          }
+        }
+        Row { fill: width; align: center
+          Text { text: focusApp != "" ? "Mostrando ${focusApp} · toque novamente para ver todos" : "Toque em um app para destacar suas barrinhas no relógio 24h"; color: steel; fontSize: 8; weight: 1; maxLines: 1 }
+          if focusApp != "" {
+            Text { text: "TODOS"; color: bg; background: bone; fontSize: 8; bold: true; padding: [5, 2]; onTap: { focusApp = ""; haptic("light") } }
+          }
+        }
+      }
+    }
+  }
+
+  Column {
+    fill: true
+    background: bg
+    padding: [9, 8]
+    gap: 5
+
+    // Top chrome
+    Row { fill: width; align: center; gap: 6
+      Text { text: "BRUTALISTACYBER // DECK"; color: bone; bold: true; fontSize: 10; letterSpacing: 1 }
+      Canvas { weight: 1; height: 9
+        for j in range(22) { line(j * width / 22, 9, j * width / 22 + 4, 1, stroke: ruleHi, width: 1) }
+      }
+      Text { text: "04/04"; background: sigRed; color: bone; fontSize: 9; bold: true; padding: [5, 2] }
+    }
+    Box { fill: width; height: 2; background: ruleHi }
+
+    // 1. APPS — Asymmetric Bento (Top 2 Wide Hero Slabs + 4x2 Locked Matrix + TODOS)
+    Row { fill: width; background: slab2; border: 1; borderColor: rule; align: center; onTap: screen()
+      Text { text: "04.A"; background: bone; color: bg; fontSize: 9; bold: true; padding: [6, 3] }
+      Text { text: "APPS // FREQUENTES"; color: bone; fontSize: 10; bold: true; padding: [7, 3]; weight: 1; maxLines: 1 }
+      Text { text: hasUsage ? "USO HOJE (${fmtDuration(u.todaySec)}) ↗" : "TEMPO DE USO ↗"; color: hasUsage ? lime : cyan; fontSize: 9; bold: true; padding: [7, 3]; maxLines: 1 }
+    }
+    Row { fill: width; gap: 5
+      if heroA != null {
+        Row { weight: 1; background: bone; padding: [7, 6]; align: center; gap: 7; onTap: androidApp(heroA.key)
+          Box { size: 30; background: bg; align: center
+            Image { src: "mask:a:${heroA.key}"; size: 20; tint: bone; label: heroA.name }
+          }
+          Column { weight: 1; gap: 0
+            Text { text: heroA.name; color: bg; fontSize: 12; bold: true; maxLines: 1 }
+            Text { text: "TOP #01 · ATIVO"; color: sigRed; fontSize: 8; bold: true; maxLines: 1 }
+          }
+        }
+      }
+      if heroB != null {
+        Row { weight: 1; background: slab2; border: 1; borderColor: ruleHi; padding: [7, 6]; align: center; gap: 7; onTap: androidApp(heroB.key)
+          Box { size: 30; background: slab; border: 1; borderColor: rule; align: center
+            Image { src: "mask:a:${heroB.key}"; size: 20; tint: bone; label: heroB.name }
+          }
+          Column { weight: 1; gap: 0
+            Text { text: heroB.name; color: bone; fontSize: 12; bold: true; maxLines: 1 }
+            Text { text: "TOP #02 · FREQ"; color: ash; fontSize: 8; bold: true; maxLines: 1 }
+          }
+        }
+      }
+    }
+    // 4x2 Locked App Matrix (7 apps + Red TODOS tile)
+    Grid { columns: 4; gap: 3
+      for a in gridApps key a.key {
+        Column { align: center; gap: 3; padding: [3, 6]; background: slab; border: 1; borderColor: rule; onTap: androidApp(a.key)
+          Image { src: "mask:a:${a.key}"; size: 22; tint: bone; label: a.name }
+          Text { text: a.name; color: ash; fontSize: 9; bold: true; maxLines: 1 }
+        }
+      }
+      Column { align: center; justify: center; gap: 3; padding: [3, 6]; background: sigRed; border: 1; borderColor: sigRed; onTap: launcher("drawer")
+        Text { text: "::"; color: bone; fontSize: 16; bold: true; align: center; fill: width }
+        Text { text: "TODOS ↗"; color: bone; fontSize: 9; bold: true; align: center; fill: width }
+      }
+    }
+
+    // 2. AUDIO CONSOLE — SOLE MUSIC MODULE (Teenage Engineering × Brutalist Faceplate)
+    SecBar { idx: "04.B"; title: "AUDIO CONSOLE // NOW PLAYING"; sub: "${outTitle}${outBat}"; acc: sigRed }
+    Column { fill: width; background: slab; border: 2; borderColor: ruleHi; padding: [8, 7]; gap: 6
+      // Art + Track Info
+      Row { fill: width; align: center; gap: 9; onTap: media("open")
+        Box { size: 54; background: well; border: 1; borderColor: ruleHi; align: center
+          if med.art != null {
+            Image { src: med.art; size: 52; label: med.title ?? "Capa" }
+          } else {
+            Canvas { size: 52
+              rect(0, 0, width, height, fill: well)
+              circle(width / 2, height * 0.40, 12, fill: sigRed)
+              for s in range(5) { line(6, height * 0.62 + s * 3.5, width - 6, height * 0.62 + s * 3.5, stroke: bone, width: 1) }
+            }
+          }
+        }
+        Column { weight: 1; gap: 2
+          Row { fill: width; align: center; gap: 6
+            Text {
+              text: !med.available ? "PERMITIR MÍDIA" : med.playing ? "● PLAYING" : "■ STANDBY"
+              background: med.playing ? bone : slab2; color: med.playing ? bg : ash; fontSize: 8; bold: true; padding: [5, 2]
+            }
+            Text { text: upper(med.app ?? "PLAYER"); color: ash; fontSize: 8; bold: true; weight: 1; maxLines: 1 }
+            Text { text: "SAÍDA ↗"; color: cyan; fontSize: 8; bold: true; onTap: settings("output") }
+          }
+          Text { text: med.title != null && med.title != "" ? med.title : "Nada tocando agora"; color: bone; fontSize: 13; bold: true; maxLines: 1 }
+          Text { text: med.artist != null && med.artist != "" ? "${med.artist}${med.album != null && med.album != '' ? ' // ' + med.album : ''}" : "Toque para abrir seu player"; color: ash; fontSize: 10; maxLines: 1 }
+        }
+      }
+
+      // Recessed Neon Phosphor Spectrum Well
+      Canvas { fill: width; height: 42
+        rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+        for r in range(1, 3) { line(1, height * r / 3, width - 1, height * r / 3, stroke: "#181C23", width: 1) }
+        let bars = 24
+        let padX = 5
+        let step = (width - padX * 2) / bars
+        let bw = step * 0.65
+        let t = med.playing ? time * 3.2 : 0
+        for i in range(bars) {
+          let baseH = med.playing ? (0.22 + 0.72 * abs(sin(t + i * 0.62) * cos(t * 0.55 + i * 0.27))) : (0.10 + 0.12 * hash(i))
+          let bh = max(2, baseH * (height - 8))
+          let bx = padX + i * step + (step - bw) / 2
+          let by = height - 3 - bh
+          let col = !med.playing ? steel : baseH >= 0.78 ? sigRed : cyan
+          if med.playing { rect(bx - 0.5, by, bw + 1, bh, fill: alpha(col, 0.28)) }
+          rect(bx, by, bw, bh, fill: col)
+          if med.playing { rect(bx, by, bw, 1.5, fill: bone) }
+        }
+      }
+
+      // Scrubber progress
+      Row { fill: width; align: center; gap: 6
+        Text { text: med.position != null ? fmtTime(med.position, "mm:ss", "UTC") : "00:00"; color: bone; fontSize: 9; bold: true }
+        Canvas { weight: 1; height: 6
+          rect(0, 1, width, 4, fill: slab3)
+          let fw = width * progPct / 100
+          if fw > 0 {
+            rect(0, 0, fw, 6, fill: alpha(cyan, 0.35))
+            rect(0, 1, fw, 4, fill: cyan)
+            rect(max(0, fw - 2), 0, 4, 6, fill: bone)
+          }
+        }
+        Text { text: med.duration != null ? fmtTime(med.duration, "mm:ss", "UTC") : "--:--"; color: ash; fontSize: 9 }
+      }
+
+      // Mechanical Transport Keys + Volume Control
+      Row { fill: width; align: center; gap: 8
+        Row { background: ruleHi; gap: 1; border: 2; borderColor: ruleHi
+          Text { text: "|<"; width: 38; align: center; background: slab2; color: bone; bold: true; fontSize: 11; padding: [0, 7]; onTap: { media("previous"); haptic("light") } }
+          Text { text: med.playing ? "|| PAUSE" : "▶ PLAY"; width: 76; align: center; background: bone; color: bg; bold: true; fontSize: 10; padding: [0, 7]; onTap: { media("toggle"); haptic() } }
+          Text { text: ">|"; width: 38; align: center; background: slab2; color: bone; bold: true; fontSize: 11; padding: [0, 7]; onTap: { media("next"); haptic("light") } }
+        }
+        Column { weight: 1; gap: 2
+          Row { fill: width; align: center
+            Text { text: "VOL"; color: ash; fontSize: 8; bold: true; weight: 1 }
+            Text { text: "${vol.level ?? 0}%"; color: bone; fontSize: 9; bold: true }
+          }
+          Row { fill: width; align: center; gap: 3
+            Text { text: "−"; width: 20; align: center; background: slab2; border: 1; borderColor: rule; color: bone; fontSize: 11; bold: true; padding: [0, 2]; onTap: volume("down") }
+            Canvas { weight: 1; height: 12
+              let vl = vol.level ?? 0
+              for k in range(12) {
+                rect(k * width / 12, 1, width / 12 - 1.5, height - 2, fill: k < round(vl * 0.12) ? bone : slab3)
+              }
+            }
+            Text { text: "+"; width: 20; align: center; background: slab2; border: 1; borderColor: rule; color: bone; fontSize: 11; bold: true; padding: [0, 2]; onTap: volume("up") }
+          }
+        }
+      }
+    }
+
+    // 3. SHELL & QUICK CONSOLE
+    SecBar { idx: "04.C"; title: "SHELL // ARCH LINUX PROOT"; sub: "KERNEL ${sh.kernel ?? '6.1'}" }
+    Column { fill: width; background: well; border: 2; borderColor: ruleHi
+      Column { fill: width; padding: [8, 6]; gap: 2; onTap: terminal("bash -l")
+        Text { text: "root@${sh.host ?? 'omalauncher'}:~# _"; color: lime; fontSize: 10; bold: true; maxLines: 1 }
+        if len(sh.tmux ?? []) > 0 {
+          for tl in sh.tmux { Text { text: "● tmux: ${tl}"; color: cyan; fontSize: 9; maxLines: 1 } }
+        } else {
+          Text { text: "● Nenhuma sessão tmux ativa · toque p/ abrir bash"; color: ash; fontSize: 9; maxLines: 1 }
+        }
+      }
+      Box { fill: width; height: 1; background: ruleHi }
+      Row { fill: width; background: ruleHi; gap: 1
+        Text { text: ">_ BASH"; weight: 1; align: center; background: bone; color: bg; bold: true; fontSize: 10; padding: [0, 8]; onTap: terminal("bash -l") }
+        Text { text: "BTOP"; weight: 1; align: center; background: slab2; color: bone; bold: true; fontSize: 10; padding: [0, 8]; onTap: terminal("btop") }
+        Text { text: "TMUX"; weight: 1; align: center; background: slab2; color: bone; bold: true; fontSize: 10; padding: [0, 8]; onTap: terminal("tmux new -A -s main") }
+        Text { text: "FILES ↗"; weight: 1; align: center; background: slab2; color: sigRed; bold: true; fontSize: 10; padding: [0, 8]; onTap: run("omarchy-files ~") }
+      }
+    }
+
+    // 4. HARDWARE SWITCHES (5 Locked Brutalist Mechanical Toggles)
+    Row { fill: width; background: rule; gap: 1; border: 1; borderColor: ruleHi
+      Column { weight: 1; background: modes.wifi ? slab2 : slab; onTap: settings("wifi")
+        Box { fill: width; height: 3; background: modes.wifi ? lime : rule }
+        Text { text: "WI-FI"; fill: width; align: center; color: modes.wifi ? bone : steel; fontSize: 9; bold: true; padding: [0, 4] }
+        Text { text: modes.wifi ? "ON" : "OFF"; fill: width; align: center; color: modes.wifi ? bone : steel; fontSize: 11; bold: true; padding: [0, 4] }
+      }
+      Column { weight: 1; background: modes.bluetooth ? slab2 : slab; onTap: settings("bluetooth")
+        Box { fill: width; height: 3; background: modes.bluetooth ? cyan : rule }
+        Text { text: "BT"; fill: width; align: center; color: modes.bluetooth ? bone : steel; fontSize: 9; bold: true; padding: [0, 4] }
+        Text { text: btOut && vol.output.battery != null ? "${vol.output.battery}%" : (modes.bluetooth ? "ON" : "OFF"); fill: width; align: center; color: modes.bluetooth ? bone : steel; fontSize: 11; bold: true; padding: [0, 4] }
+      }
+      Column { weight: 1; background: modes.dnd ? slab2 : slab; onTap: { dnd("toggle"); haptic() }
+        Box { fill: width; height: 3; background: modes.dnd ? sigRed : rule }
+        Text { text: "DND"; fill: width; align: center; color: modes.dnd ? bone : steel; fontSize: 9; bold: true; padding: [0, 4] }
+        Text { text: modes.dnd ? "ON" : "OFF"; fill: width; align: center; color: modes.dnd ? bone : steel; fontSize: 11; bold: true; padding: [0, 4] }
+      }
+      Column { weight: 1; background: modes.torch == true ? slab2 : slab; onTap: { torch("toggle"); haptic() }
+        Box { fill: width; height: 3; background: modes.torch == true ? bone : rule }
+        Text { text: "TORCH"; fill: width; align: center; color: modes.torch == true ? bone : steel; fontSize: 9; bold: true; padding: [0, 4] }
+        Text { text: modes.torch == true ? "ON" : "OFF"; fill: width; align: center; color: modes.torch == true ? bone : steel; fontSize: 11; bold: true; padding: [0, 4] }
+      }
+      Column { weight: 1; background: modes.saver ? slab2 : slab; onTap: settings("battery")
+        Box { fill: width; height: 3; background: modes.saver ? sigRed : rule }
+        Text { text: "SAVER"; fill: width; align: center; color: modes.saver ? bone : steel; fontSize: 9; bold: true; padding: [0, 4] }
+        Text { text: modes.saver ? "ON" : "OFF"; fill: width; align: center; color: modes.saver ? bone : steel; fontSize: 11; bold: true; padding: [0, 4] }
+      }
+    }
+
+    Spacer { weight: 1 }
+
+    // Bottom Locked Mechanical Nav Bar
+    Row { fill: width; background: ruleHi; gap: 1; border: 2; borderColor: ruleHi
+      Text { text: "01 OPS"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:0") }
+      Text { text: "02 IA·ENG"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:1") }
+      Text { text: "03 SYS·NET"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:2") }
+      Column { weight: 1; background: bone; onTap: launcher("page:3")
+        Box { fill: width; height: 3; background: sigRed }
+        Text { text: "04 DECK"; fill: width; align: center; color: bg; bold: true; fontSize: 10; padding: [0, 6] }
+      }
+    }
+  }
+
+  screen {
+    title: "BRUTALISTACYBER // TEMPO DE USO"
+    Column { fill: true; scroll: true; background: bg; padding: 12; gap: 10
+      // 1. Asymmetric KPI Monolith Strip
+      Row { fill: width; gap: 5
+        if hasUsage {
+          Column { weight: 38; height: 76; justify: spaceBetween; background: bone; padding: [9, 7]
+            Text { text: "TEMPO HOJE"; color: steel; fontSize: 8; bold: true }
+            Text { text: u.todaySec >= 60 ? fmtDuration(u.todaySec) : "${u.todaySec}s"; color: bg; fontSize: 22; bold: true; maxLines: 1 }
+            Text { text: "${len(uTodayApps)} APPS · ${u.online ? 'AO VIVO ●' : 'CACHE'}"; color: u.online ? sigRed : steel; fontSize: 8; bold: true; maxLines: 1 }
+          }
+          Column { weight: 32; height: 76; justify: spaceBetween; background: slab; border: 1; borderColor: ruleHi; padding: [9, 7]
+            Text { text: "MÉDIA 7D"; color: ash; fontSize: 8; bold: true }
+            Text { text: u.weekAvgSec >= 60 ? fmtDuration(u.weekAvgSec) : "—"; color: cyan; fontSize: 20; bold: true; maxLines: 1 }
+            Text { text: "SEM ${u.weekTotalSec >= 60 ? fmtDuration(u.weekTotalSec) : '—'}"; color: ash; fontSize: 8; bold: true; maxLines: 1 }
+          }
+        } else {
+          Column { weight: 36; height: 76; justify: spaceBetween; background: bone; padding: [9, 7]
+            Text { text: "ABERTOS HOJE"; color: steel; fontSize: 8; bold: true }
+            Text { text: "${openedToday}"; color: bg; fontSize: 26; bold: true; maxLines: 1 }
+            Text { text: "DE ${len(apps ?? [])} APPS"; color: sigRed; fontSize: 8; bold: true; maxLines: 1 }
+          }
+          Column { weight: 32; height: 76; justify: spaceBetween; background: slab; border: 1; borderColor: ruleHi; padding: [9, 7]
+            Text { text: "ATIVOS 7D"; color: ash; fontSize: 8; bold: true }
+            Text { text: "${opened7d}"; color: cyan; fontSize: 26; bold: true; maxLines: 1 }
+            Text { text: "${len(usedApps)} NO RANK"; color: ash; fontSize: 8; bold: true; maxLines: 1 }
+          }
+        }
+        Column { weight: 30; height: 76; justify: spaceBetween; background: slab; border: 1; borderColor: ruleHi; padding: [9, 7]
+          Text { text: "UPTIME"; color: ash; fontSize: 8; bold: true }
+          Text { text: sys.uptime != null ? fmtDuration(sys.uptime) : "—"; color: lime; fontSize: 17; bold: true; maxLines: 1 }
+          Text { text: notif.available ? "${notifTotal} AVISOS" : "SISTEMA"; color: ash; fontSize: 8; bold: true; maxLines: 1 }
+        }
+      }
+
+      // Bridge Activation Card (shown until BrutalistUsage APK is installed & permitted)
+      if !hasUsage {
+        Column { fill: width; background: slab2; border: 2; borderColor: sigRed; padding: [10, 8]; gap: 6
+          Row { fill: width; align: center; gap: 6
+            Text { text: "HORAS REAIS"; background: sigRed; color: bone; fontSize: 8; bold: true; padding: [5, 2] }
+            Text { text: bridgeApp != null ? "ATIVAR BrutalistUsage" : "INSTALAR BrutalistUsage.apk"; color: bone; fontSize: 11; bold: true; weight: 1; maxLines: 1 }
+          }
+          Text {
+            text: bridgeApp != null
+              ? "App instalado! Abra o BrutalistUsage, conceda 'Acesso a dados de uso' e ative a ponte local para ver horas e minutos exatos de cada app."
+              : "APK gerado em /sdcard/Download/BrutalistUsage.apk (25 KB). Instale o app, conceda 'Acesso a dados de uso' e volte aqui para horas reais por app e por hora."
+            color: ash; fontSize: 9
+          }
+          Row { fill: width; gap: 6
+            if bridgeApp != null {
+              Text { text: "ABRIR BrutalistUsage ↗"; weight: 1; align: center; background: bone; color: bg; bold: true; fontSize: 10; padding: 9; onTap: androidApp(bridgeApp.key) }
+              Text { text: "ATUALIZAR ↻"; width: 96; align: center; background: slab; border: 1; borderColor: ruleHi; color: lime; bold: true; fontSize: 10; padding: 9; onTap: refresh() }
+            } else {
+              Text { text: "INSTALAR APK ↗"; weight: 1; align: center; background: bone; color: bg; bold: true; fontSize: 10; padding: 9; onTap: run("omalauncher share /sdcard/Download/BrutalistUsage.apk") }
+              Text { text: "PASTA DOWNLOAD ↗"; weight: 1; align: center; background: slab; border: 1; borderColor: ruleHi; color: bone; bold: true; fontSize: 10; padding: 9; onTap: run("omarchy-files /sdcard/Download") }
+            }
+          }
+        }
+      }
+
+      // 2. Mechanical 4-Tab Bar
+      Row { fill: width; background: ruleHi; gap: 1; border: 2; borderColor: ruleHi
+        Column { weight: 1; background: usageTab == "freq" ? bone : slab2; onTap: { usageTab = "freq"; haptic("light") }
+          Box { fill: width; height: 3; background: usageTab == "freq" ? sigRed : rule }
+          Text { text: hasUsage ? "TEMPO" : "FREQ"; fill: width; align: center; color: usageTab == "freq" ? bg : ash; bold: true; fontSize: 10; padding: [0, 7] }
+        }
+        Column { weight: 1; background: usageTab == "daily" ? bone : slab2; onTap: { usageTab = "daily"; haptic("light") }
+          Box { fill: width; height: 3; background: usageTab == "daily" ? lime : rule }
+          Text { text: "DIÁRIO"; fill: width; align: center; color: usageTab == "daily" ? bg : ash; bold: true; fontSize: 10; padding: [0, 7] }
+        }
+        Column { weight: 1; background: usageTab == "recent" ? bone : slab2; onTap: { usageTab = "recent"; haptic("light") }
+          Box { fill: width; height: 3; background: usageTab == "recent" ? cyan : rule }
+          Text { text: "RECENTES"; fill: width; align: center; color: usageTab == "recent" ? bg : ash; bold: true; fontSize: 10; padding: [0, 7] }
+        }
+        Column { weight: 1; background: usageTab == "notif" ? bone : slab2; onTap: { usageTab = "notif"; haptic("light") }
+          Box { fill: width; height: 3; background: usageTab == "notif" ? sigRed : rule }
+          Text { text: "NOTIF (${notifTotal})"; fill: width; align: center; color: usageTab == "notif" ? bg : ash; bold: true; fontSize: 9; padding: [0, 7]; maxLines: 1 }
+        }
+      }
+
+      // 3. Active Tab Content
+      if usageTab == "freq" {
+        if hasUsage {
+          Row { fill: width; gap: 4; align: center
+            Box { weight: 1
+              SecBar { idx: "USO.A"; title: freqRange == "week" ? "TOP 8 TEMPO (7 DIAS)" : "TOP 8 TEMPO (HOJE)"; sub: fmtDuration(uFreqTotal); acc: sigRed }
+            }
+            Row { background: ruleHi; gap: 1; border: 1; borderColor: ruleHi
+              Text { text: "HOJE"; background: freqRange == "today" ? bone : slab2; color: freqRange == "today" ? bg : ash; fontSize: 8; bold: true; padding: [7, 5]; onTap: { freqRange = "today"; haptic("light") } }
+              Text { text: "7D"; background: freqRange == "week" ? bone : slab2; color: freqRange == "week" ? bg : ash; fontSize: 8; bold: true; padding: [7, 5]; onTap: { freqRange = "week"; haptic("light") } }
+            }
+          }
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [7, 6]; gap: 5
+            Canvas { fill: width; height: 118
+              rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+              for r in range(1, 4) { line(1, height * r / 4, width - 1, height * r / 4, stroke: "#181C23", width: 1) }
+              if len(uFreqTop8) > 0 {
+                let nBars = len(uFreqTop8)
+                let padX = 10
+                let gw = width - padX * 2
+                let step = gw / nBars
+                let bw = min(28, step * 0.62)
+                let topY = 18
+                let botY = height - 18
+                let gh = botY - topY
+                for i in range(nBars) {
+                  let a = uFreqTop8[i]
+                  let ratio = clamp((a.sec ?? 0) / uFreqTop, 0.05, 1)
+                  let durLbl = (a.sec ?? 0) >= 3600 ? "${round(a.sec / 3600, 1)}h" : "${max(1, round((a.sec ?? 0) / 60))}m"
+                  let bh = max(4, ratio * gh)
+                  let bx = padX + i * step + (step - bw) / 2
+                  let by = botY - bh
+                  let col = barTones[i] ?? bone
+                  rect(bx - 1.5, by, bw + 3, bh, fill: alpha(col, 0.28))
+                  rect(bx, by, bw, bh, fill: col)
+                  rect(bx, by, bw, 2, fill: bone)
+                  text(durLbl, bx + bw / 2, by - 11, size: 8, bold: true, align: center, color: col)
+                  text("#${i + 1}", bx + bw / 2, botY + 5, size: 8, bold: true, align: center, color: ash)
+                }
+              } else {
+                text("SEM TEMPO REGISTRADO NO PERÍODO", width / 2, height / 2 - 4, size: 9, bold: true, align: center, color: steel)
+              }
+            }
+            if len(uFreqTop8) > 0 {
+              Row { fill: width; gap: 4
+                for i in range(min(4, len(uFreqTop8))) {
+                  Row { weight: 1; align: center; gap: 3
+                    Box { size: 6; background: barTones[i] ?? bone }
+                    Text { text: uFreqTop8[i].name; color: ash; fontSize: 8; bold: true; maxLines: 1; weight: 1 }
+                  }
+                }
+              }
+            }
+          }
+
+          SecBar { idx: "USO.A2"; title: "RELÓGIO 24H // HORAS POR APP (HOJE)"; sub: uTodayPeakH != null ? "PICO ${uTodayPeakH}H (${fmtDuration(uTodayHourMax)})" : "00H–23H"; acc: cyan }
+          RadialClock24h {
+            hourAppsMap: uTodayHours
+            peakVal: uTodayHourPeak
+            totalVal: u.todaySec ?? 0
+            uniqueCount: len(uTodayApps)
+            peakH: uTodayPeakH
+            legend: uTodayLegend
+            legendNames: uTodayLegendNames
+            dayLabel: "HOJE · 24H"
+            isToday: true
+            isTime: true
+          }
+
+          SecBar { idx: "USO.B"; title: freqRange == "week" ? "SOMATÓRIO POR APP (7 DIAS)" : "SOMATÓRIO POR APP (HOJE)"; sub: "TOQUE P/ ABRIR" }
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi
+            Row { fill: width; background: slab2; padding: [8, 4]; border: 1; borderColor: rule
+              Text { text: "#"; color: ash; fontSize: 8; bold: true; width: 26 }
+              Text { text: "APP / PARTICIPAÇÃO"; color: ash; fontSize: 8; bold: true; weight: 1 }
+              Text { text: "TEMPO"; color: bone; fontSize: 8; bold: true; width: 62; align: end }
+            }
+            if len(uFreqList) == 0 {
+              Text { text: "Nenhum tempo registrado neste período ainda."; color: ash; fontSize: 11; padding: 12 }
+            } else {
+              for i in range(min(20, len(uFreqList))) {
+                let a = uFreqList[i]
+                let matched = find(apps ?? [], x => x.package == a.pkg || lower(x.name) == lower(a.name))
+                let share = round(100 * (a.sec ?? 0) / uFreqTotal)
+                let rel = clamp(100 * (a.sec ?? 0) / uFreqTop, 4, 100)
+                let col = i == 0 ? sigRed : i == 1 ? cyan : i == 2 ? lime : i == 3 ? amber : bone
+                let durStr = (a.sec ?? 0) >= 60 ? fmtDuration(a.sec) : "${a.sec ?? 0}s"
+                Column { fill: width; padding: [8, 6]; gap: 4; border: 1; borderColor: rule
+                  onTap: { if matched != null { androidApp(matched.key) } }
+                  Row { fill: width; align: center; gap: 7
+                    Text { text: i < 9 ? "0${i + 1}" : "${i + 1}"; width: 22; align: center; background: i == 0 ? sigRed : slab2; color: i == 0 ? bone : ash; fontSize: 9; bold: true; padding: [0, 3] }
+                    if matched != null {
+                      Box { size: 26; background: slab2; border: 1; borderColor: rule; align: center
+                        Image { src: "mask:a:${matched.key}"; size: 18; tint: bone; label: a.name }
+                      }
+                    } else {
+                      Box { size: 26; background: slab2; border: 1; borderColor: rule; align: center
+                        Text { text: upper(take(a.name, 2)); color: bone; fontSize: 9; bold: true; align: center; fill: width }
+                      }
+                    }
+                    Column { weight: 1; gap: 1
+                      Text { text: a.name; color: bone; fontSize: 12; bold: true; maxLines: 1 }
+                      Text { text: "${share}% do total${(a.opens ?? 0) > 0 ? ' · ' + a.opens + ' abert.' : ''}"; color: ash; fontSize: 9; maxLines: 1 }
+                    }
+                    Text { text: durStr; color: col; fontSize: 13; bold: true; width: 64; align: end }
+                  }
+                  Canvas { fill: width; height: 4
+                    rect(0, 0, width, height, fill: slab3)
+                    let fw = width * rel / 100
+                    rect(0, 0, fw, height, fill: alpha(col, 0.35))
+                    rect(0, 1, fw, height - 2, fill: col)
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          SecBar { idx: "USO.A"; title: "DISTRIBUIÇÃO TOP 8 (SCORE 14D)"; sub: "PARTICIPAÇÃO %"; acc: sigRed }
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [7, 6]; gap: 5
+            Canvas { fill: width; height: 118
+              rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+              for r in range(1, 4) { line(1, height * r / 4, width - 1, height * r / 4, stroke: "#181C23", width: 1) }
+              if len(top8) > 0 {
+                let nBars = len(top8)
+                let padX = 10
+                let gw = width - padX * 2
+                let step = gw / nBars
+                let bw = min(28, step * 0.62)
+                let topY = 18
+                let botY = height - 18
+                let gh = botY - topY
+                for i in range(nBars) {
+                  let a = top8[i]
+                  let ratio = clamp((a.score ?? 0) / topScore, 0.05, 1)
+                  let share = round(100 * (a.score ?? 0) / totalScore)
+                  let bh = max(4, ratio * gh)
+                  let bx = padX + i * step + (step - bw) / 2
+                  let by = botY - bh
+                  let col = barTones[i] ?? bone
+                  rect(bx - 1.5, by, bw + 3, bh, fill: alpha(col, 0.28))
+                  rect(bx, by, bw, bh, fill: col)
+                  rect(bx, by, bw, 2, fill: bone)
+                  text("${share}%", bx + bw / 2, by - 11, size: 8, bold: true, align: center, color: col)
+                  text("#${i + 1}", bx + bw / 2, botY + 5, size: 8, bold: true, align: center, color: ash)
+                }
+              } else {
+                text("ABRA APPS PELO LAUNCHER PARA GERAR O RANKING", width / 2, height / 2 - 4, size: 9, bold: true, align: center, color: steel)
+              }
+            }
+            if len(top8) > 0 {
+              Row { fill: width; gap: 4
+                for i in range(min(4, len(top8))) {
+                  Row { weight: 1; align: center; gap: 3
+                    Box { size: 6; background: barTones[i] ?? bone }
+                    Text { text: top8[i].name; color: ash; fontSize: 8; bold: true; maxLines: 1; weight: 1 }
+                  }
+                }
+              }
+            }
+          }
+
+          SecBar { idx: "USO.A2"; title: "RELÓGIO 24H // BARRAS POR APP (HOJE)"; sub: todayPeakH != null ? "PICO ${todayPeakH}H (${todayHourMax}×)" : "00H–23H"; acc: cyan }
+          RadialClock24h {
+            hourAppsMap: todayHourAppsMap
+            peakVal: todayHourPeak
+            totalVal: todayTotalOpens
+            uniqueCount: todayUniqueCount
+            peakH: todayPeakH
+            legend: todayLegend
+            legendNames: todayLegendNames
+            dayLabel: "HOJE · 24H"
+            isToday: true
+            isTime: false
+          }
+
+          SecBar { idx: "USO.B"; title: "RANKING DE ATIVIDADE"; sub: "TOQUE P/ ABRIR" }
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi
+            Row { fill: width; background: slab2; padding: [8, 4]; border: 1; borderColor: rule
+              Text { text: "#"; color: ash; fontSize: 8; bold: true; width: 26 }
+              Text { text: "APP / ÚLTIMO ACESSO"; color: ash; fontSize: 8; bold: true; weight: 1 }
+              Text { text: "PARTE"; color: bone; fontSize: 8; bold: true; width: 44; align: end }
+            }
+            if len(usedApps) == 0 {
+              Text { text: "Nenhum app registrado no histórico do launcher ainda."; color: ash; fontSize: 11; padding: 12 }
+            } else {
+              for i in range(min(15, len(usedApps))) {
+                let a = usedApps[i]
+                let share = round(100 * (a.score ?? 0) / totalScore)
+                let rel = clamp(100 * (a.score ?? 0) / topScore, 4, 100)
+                let col = i == 0 ? sigRed : i == 1 ? cyan : i == 2 ? lime : i == 3 ? amber : bone
+                Column { fill: width; padding: [8, 6]; gap: 4; border: 1; borderColor: rule; onTap: androidApp(a.key)
+                  Row { fill: width; align: center; gap: 7
+                    Text { text: i < 9 ? "0${i + 1}" : "${i + 1}"; width: 22; align: center; background: i == 0 ? sigRed : slab2; color: i == 0 ? bone : ash; fontSize: 9; bold: true; padding: [0, 3] }
+                    Box { size: 26; background: slab2; border: 1; borderColor: rule; align: center
+                      Image { src: "mask:a:${a.key}"; size: 18; tint: bone; label: a.name }
+                    }
+                    Column { weight: 1; gap: 1
+                      Text { text: a.name; color: bone; fontSize: 12; bold: true; maxLines: 1 }
+                      Text { text: "${a.last != null && now != null ? 'há ' + fmtAgo(a.last, now) : 'sem data'} · índice ${round(a.score ?? 0, 1)}"; color: ash; fontSize: 9; maxLines: 1 }
+                    }
+                    Text { text: "${share}%"; color: col; fontSize: 13; bold: true; width: 40; align: end }
+                  }
+                  Canvas { fill: width; height: 4
+                    rect(0, 0, width, height, fill: slab3)
+                    let fw = width * rel / 100
+                    rect(0, 0, fw, height, fill: alpha(col, 0.35))
+                    rect(0, 1, fw, height - 2, fill: col)
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else if usageTab == "daily" {
+        if hasUsage {
+          SecBar { idx: "USO.H"; title: "HISTÓRICO DIÁRIO EM HORAS // 14 DIAS"; sub: "TOQUE NAS BARRAS"; acc: lime }
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [8, 7]; gap: 7
+            Row { fill: width; align: center; gap: 6
+              Column { weight: 1; gap: 1
+                Text { text: selIdx == 13 ? "HOJE · ${upper(fmtTime(selStamp, 'EEE dd/MM'))}" : upper(fmtTime(selStamp, "EEE dd/MM")); color: selIdx == 13 ? lime : bone; fontSize: 12; bold: true }
+                Text { text: "${len(uSelApps)} APPS${selNotifs > 0 ? ' · ' + selNotifs + ' AVISOS' : ''}"; color: ash; fontSize: 9; bold: true }
+              }
+              Column { align: end; gap: 0
+                Text { text: uSelTotalSec >= 60 ? fmtDuration(uSelTotalSec) : "${uSelTotalSec}s"; color: selIdx == 13 ? lime : bone; fontSize: 22; bold: true }
+                Text { text: "TEMPO DE TELA"; color: steel; fontSize: 8; bold: true }
+              }
+            }
+            if len(dayStamps) == 14 {
+              Row { fill: width; gap: 2
+                for j in range(14) {
+                  let sec = uDaySecs[j] ?? 0
+                  let isSel = j == selIdx
+                  let isTodayCol = j == 13
+                  let bcol = isSel ? lime : isTodayCol ? cyan : (sec == uPeakDaySec && sec > 0 ? sigRed : bone)
+                  let topLbl = sec >= 3600 ? "${round(sec / 3600, 1)}h" : "${max(1, round(sec / 60))}m"
+                  Column { weight: 1; gap: 2; onTap: { histDay = j; focusApp = ""; haptic("light") }
+                    Canvas { fill: width; height: 102
+                      rect(0, 0, width, height, fill: isSel ? slab2 : well, stroke: isSel ? ruleHi : rule, width: 1)
+                      line(1, height * 0.5, width - 1, height * 0.5, stroke: "#181C23", width: 1)
+                      if sec > 0 {
+                        let bh = max(5, (sec / uDailyPeak) * (height - 20))
+                        let by = height - 2 - bh
+                        rect(1, by, width - 2, bh, fill: alpha(bcol, 0.28))
+                        rect(2, by, max(2, width - 4), bh, fill: bcol)
+                        rect(2, by, max(2, width - 4), 2, fill: bone)
+                        text(topLbl, width / 2, max(2, by - 11), size: 7, bold: true, align: center, color: isSel ? lime : ash)
+                      } else {
+                        rect(2, height - 4, max(2, width - 4), 2, fill: slab3)
+                      }
+                    }
+                    Text {
+                      text: fmtTime(dayStamps[j], "dd")
+                      fill: width; align: center; fontSize: 8; bold: true; padding: [0, 3]
+                      color: isSel ? bg : isTodayCol ? cyan : ash
+                      background: isSel ? bone : slab2
+                    }
+                  }
+                }
+              }
+            }
+            Row { fill: width; background: rule; gap: 1; border: 1; borderColor: rule
+              Column { weight: 1; background: slab2; padding: [6, 4]
+                Text { text: "TOTAL 14D"; color: steel; fontSize: 7; bold: true }
+                Text { text: uTotal14dSec >= 60 ? fmtDuration(uTotal14dSec) : "—"; color: bone; fontSize: 10; bold: true; maxLines: 1 }
+              }
+              Column { weight: 1; background: slab2; padding: [6, 4]
+                Text { text: "MÉDIA / DIA"; color: steel; fontSize: 7; bold: true }
+                Text { text: uAvg14dSec >= 60 ? fmtDuration(uAvg14dSec) : "—"; color: cyan; fontSize: 10; bold: true; maxLines: 1 }
+              }
+              Column { weight: 1; background: slab2; padding: [6, 4]
+                Text { text: "PICO 14D"; color: steel; fontSize: 7; bold: true }
+                Text { text: uPeakDaySec >= 60 ? "${fmtDuration(uPeakDaySec)} (${uPeakDayLabel})" : "—"; color: lime; fontSize: 9; bold: true; maxLines: 1 }
+              }
+            }
+          }
+
+          SecBar { idx: "HORA"; title: "RELÓGIO 24H EM ${selDayShort}"; sub: uSelPeakH != null ? "PICO ${uSelPeakH}H (${fmtDuration(uSelHourMax)})" : "00H–23H"; acc: cyan }
+          RadialClock24h {
+            hourAppsMap: uSelHours
+            peakVal: uSelHourPeak
+            totalVal: uSelTotalSec
+            uniqueCount: len(uSelApps)
+            peakH: uSelPeakH
+            legend: uSelLegend
+            legendNames: uSelLegendNames
+            dayLabel: selIdx == 13 ? "HOJE · 24H" : selDayShort
+            isToday: selIdx == 13
+            isTime: true
+          }
+
+          SecBar { idx: "DIA"; title: "SOMATÓRIO POR APP EM ${selDayShort}"; sub: uSelTotalSec >= 60 ? fmtDuration(uSelTotalSec) : "0m" }
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi
+            if len(uSelApps) == 0 {
+              Text { text: "Sem tempo de uso registrado em ${selDayShort}."; color: ash; fontSize: 11; padding: 12 }
+            } else {
+              for i in range(min(20, len(uSelApps))) {
+                let item = uSelApps[i]
+                let matchedApp = find(apps ?? [], a => a.package == item.pkg || lower(a.name) == lower(item.name))
+                let dPct = clamp(100 * (item.sec ?? 0) / uSelAppPeak, 4, 100)
+                let dShare = uSelTotalSec > 0 ? round(100 * (item.sec ?? 0) / uSelTotalSec) : 0
+                let dCol = i == 0 ? lime : i == 1 ? cyan : i == 2 ? amber : bone
+                let durStr = (item.sec ?? 0) >= 60 ? fmtDuration(item.sec) : "${item.sec ?? 0}s"
+                Column { fill: width; padding: [8, 6]; gap: 4; border: 1; borderColor: rule
+                  onTap: { if matchedApp != null { androidApp(matchedApp.key) } }
+                  Row { fill: width; align: center; gap: 7
+                    if matchedApp != null {
+                      Box { size: 24; background: slab2; border: 1; borderColor: rule; align: center
+                        Image { src: "mask:a:${matchedApp.key}"; size: 16; tint: bone; label: item.name }
+                      }
+                    } else {
+                      Box { size: 24; background: slab2; border: 1; borderColor: rule; align: center
+                        Text { text: upper(take(item.name, 2)); color: bone; fontSize: 9; bold: true; align: center; fill: width }
+                      }
+                    }
+                    Column { weight: 1; gap: 1
+                      Text { text: item.name; color: bone; fontSize: 12; bold: true; maxLines: 1 }
+                      Text { text: "${dShare}% do dia${(item.opens ?? 0) > 0 ? ' · ' + item.opens + ' abert.' : ''}"; color: ash; fontSize: 9; maxLines: 1 }
+                    }
+                    Text { text: durStr; color: dCol; fontSize: 13; bold: true }
+                  }
+                  Canvas { fill: width; height: 4
+                    rect(0, 0, width, height, fill: slab3)
+                    rect(0, 0, width * dPct / 100, height, fill: dCol)
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          SecBar { idx: "USO.H"; title: "HISTÓRICO POR DIA // 14 DIAS"; sub: "TOQUE NAS BARRAS"; acc: lime }
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [8, 7]; gap: 7
+            Row { fill: width; align: center; gap: 6
+              Column { weight: 1; gap: 1
+                Text { text: selIdx == 13 ? "HOJE · ${upper(fmtTime(selStamp, 'EEE dd/MM'))}" : upper(fmtTime(selStamp, "EEE dd/MM")); color: selIdx == 13 ? lime : bone; fontSize: 12; bold: true }
+                Text { text: "${selUnique} APPS DISTINTOS${selNotifs > 0 ? ' · ' + selNotifs + ' AVISOS' : ''}"; color: ash; fontSize: 9; bold: true }
+              }
+              Column { align: end; gap: 0
+                Text { text: "${selOpens}"; color: selIdx == 13 ? lime : bone; fontSize: 24; bold: true }
+                Text { text: "ABERTURAS"; color: steel; fontSize: 8; bold: true }
+              }
+            }
+            if len(dayStamps) == 14 {
+              Row { fill: width; gap: 2
+                for j in range(14) {
+                  let v = dayOpens[j]
+                  let isSel = j == selIdx
+                  let isTodayCol = j == 13
+                  let bcol = isSel ? lime : isTodayCol ? cyan : (v == dailyPeak && v > 0 ? sigRed : bone)
+                  Column { weight: 1; gap: 2; onTap: { histDay = j; focusApp = ""; haptic("light") }
+                    Canvas { fill: width; height: 102
+                      rect(0, 0, width, height, fill: isSel ? slab2 : well, stroke: isSel ? ruleHi : rule, width: 1)
+                      line(1, height * 0.5, width - 1, height * 0.5, stroke: "#181C23", width: 1)
+                      if v > 0 {
+                        let bh = max(5, (v / dailyPeak) * (height - 20))
+                        let by = height - 2 - bh
+                        rect(1, by, width - 2, bh, fill: alpha(bcol, 0.28))
+                        rect(2, by, max(2, width - 4), bh, fill: bcol)
+                        rect(2, by, max(2, width - 4), 2, fill: bone)
+                        text("${v}", width / 2, max(2, by - 11), size: 8, bold: true, align: center, color: isSel ? lime : ash)
+                      } else {
+                        rect(2, height - 4, max(2, width - 4), 2, fill: slab3)
+                      }
+                    }
+                    Text {
+                      text: fmtTime(dayStamps[j], "dd")
+                      fill: width; align: center; fontSize: 8; bold: true; padding: [0, 3]
+                      color: isSel ? bg : isTodayCol ? cyan : ash
+                      background: isSel ? bone : slab2
+                    }
+                  }
+                }
+              }
+            }
+            Row { fill: width; background: rule; gap: 1; border: 1; borderColor: rule
+              Column { weight: 1; background: slab2; padding: [6, 4]
+                Text { text: "TOTAL 14D"; color: steel; fontSize: 7; bold: true }
+                Text { text: "${histTotalOpens} ABERT."; color: bone; fontSize: 10; bold: true; maxLines: 1 }
+              }
+              Column { weight: 1; background: slab2; padding: [6, 4]
+                Text { text: "MÉDIA / DIA"; color: steel; fontSize: 7; bold: true }
+                Text { text: histActiveDays > 0 ? "${round(histTotalOpens / histActiveDays, 1)}/D" : "—"; color: cyan; fontSize: 10; bold: true; maxLines: 1 }
+              }
+              Column { weight: 1; background: slab2; padding: [6, 4]
+                Text { text: "PICO 14D"; color: steel; fontSize: 7; bold: true }
+                Text { text: histTotalOpens > 0 ? "${dailyPeak} (${peakDayLabel})" : "—"; color: lime; fontSize: 10; bold: true; maxLines: 1 }
+              }
+            }
+          }
+
+          SecBar { idx: "HORA"; title: "RELÓGIO 24H EM ${selDayShort}"; sub: selPeakH != null ? "PICO ${selPeakH}H (${selHourMax}×)" : "00H–23H"; acc: cyan }
+          RadialClock24h {
+            hourAppsMap: selHourAppsMap
+            peakVal: selHourPeak
+            totalVal: selTotalOpens
+            uniqueCount: selUnique
+            peakH: selPeakH
+            legend: selLegend
+            legendNames: selLegendNames
+            dayLabel: selIdx == 13 ? "HOJE · 24H" : selDayShort
+            isToday: selIdx == 13
+            isTime: false
+          }
+
+          SecBar { idx: "DIA"; title: "APPS EM ${selDayShort}"; sub: "${selUnique} APPS · ${selOpens} ABERT." }
+          Column { fill: width; background: slab; border: 1; borderColor: ruleHi
+            if len(selDayList) == 0 {
+              Column { fill: width; padding: 12; gap: 4
+                Text { text: "SEM REGISTROS EM ${selDayShort}"; color: bone; fontSize: 11; bold: true }
+                Text { text: "Cada abertura de app pelo launcher passa a ficar salva por dia nos últimos 14 dias."; color: ash; fontSize: 10 }
+              }
+            } else {
+              for i in range(min(15, len(selDayList))) {
+                let item = selDayList[i]
+                let matchedApp = find(apps ?? [], a => lower(a.name) == lower(item.app))
+                let matchedRec = find(recent ?? [], r => lower(r.name) == lower(item.app))
+                let dIcon = matchedApp.icon ?? matchedRec.icon
+                let dPct = clamp(100 * item.count / selDayPeak, 6, 100)
+                let dShare = selOpens > 0 ? round(100 * item.count / selOpens) : 0
+                let dCol = i == 0 ? lime : i == 1 ? cyan : i == 2 ? amber : bone
+                Column { fill: width; padding: [8, 6]; gap: 4; border: 1; borderColor: rule
+                  onTap: { if matchedApp != null { androidApp(matchedApp.key) } else if matchedRec != null { open(matchedRec.key) } }
+                  Row { fill: width; align: center; gap: 7
+                    if dIcon != null {
+                      Box { size: 24; background: slab2; border: 1; borderColor: rule; align: center
+                        Image { src: dIcon; size: 16; tint: bone; label: item.app }
+                      }
+                    } else {
+                      Box { size: 24; background: slab2; border: 1; borderColor: rule; align: center
+                        Text { text: upper(take(item.app, 2)); color: bone; fontSize: 9; bold: true; align: center; fill: width }
+                      }
+                    }
+                    Column { weight: 1; gap: 1
+                      Text { text: item.app; color: bone; fontSize: 12; bold: true; maxLines: 1 }
+                      Text { text: "${dShare}% das aberturas do dia"; color: ash; fontSize: 9; maxLines: 1 }
+                    }
+                    Text { text: "${item.count}×"; color: dCol; fontSize: 13; bold: true }
+                  }
+                  Canvas { fill: width; height: 4
+                    rect(0, 0, width, height, fill: slab3)
+                    rect(0, 0, width * dPct / 100, height, fill: dCol)
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else if usageTab == "recent" {
+        SecBar { idx: "USO.C"; title: "LINHA DO TEMPO // ÚLTIMOS ABERTOS"; sub: "${len(recentTimeline)} APPS"; acc: cyan }
+        Column { fill: width; background: slab; border: 1; borderColor: ruleHi
+          if len(recentTimeline) == 0 {
+            Text { text: "Nenhum acesso recente registrado ainda."; color: ash; fontSize: 11; padding: 12 }
+          } else {
+            for i in range(len(recentTimeline)) {
+              let r = recentTimeline[i]
+              let isToday = r.last != null && todayStr != "" && fmtTime(r.last, "yyyy-MM-dd") == todayStr
+              let stamp = r.last == null ? "—" : isToday ? fmtTime(r.last, "HH:mm") : fmtTime(r.last, "dd/MM HH:mm")
+              let kindTag = r.kind == "linux" ? "LNX" : r.kind == "owl" ? "OWL" : r.kind == "shortcut" ? "LNK" : "AND"
+              let kindCol = r.kind == "linux" ? lime : r.kind == "owl" ? cyan : r.kind == "shortcut" ? amber : ash
+              Row { fill: width; align: center; gap: 7; padding: [7, 6]; border: 1; borderColor: rule; onTap: open(r.key)
+                Text { text: stamp; width: 62; align: center; background: i == 0 ? sigRed : slab2; color: bone; fontSize: 9; bold: true; padding: [3, 5]; maxLines: 1 }
+                Box { size: 26; background: slab2; border: 1; borderColor: rule; align: center
+                  Image { src: r.icon; size: 18; tint: bone; label: r.name }
+                }
+                Column { weight: 1; gap: 1
+                  Text { text: r.name; color: bone; fontSize: 12; bold: true; maxLines: 1 }
+                  Text { text: r.last != null && now != null ? "há ${fmtAgo(r.last, now)}" : "recente"; color: ash; fontSize: 9; maxLines: 1 }
+                }
+                Text { text: kindTag; color: kindCol; background: slab2; border: 1; borderColor: rule; fontSize: 8; bold: true; padding: [5, 2] }
+              }
+            }
+          }
+        }
+      } else {
+        SecBar { idx: "USO.D"; title: "INTERRUPÇÕES // NOTIFICAÇÕES HOJE"; sub: "${notifTotal} TOTAL"; acc: sigRed }
+        Column { fill: width; background: slab; border: 1; borderColor: ruleHi
+          if !notif.available {
+            Column { fill: width; padding: 12; gap: 8
+              Text { text: "Acesso a notificações desativado."; color: ash; fontSize: 11 }
+              Text { text: "PERMITIR NOTIFICAÇÕES ↗"; fill: width; align: center; background: bone; color: bg; bold: true; fontSize: 11; padding: 10; onTap: notification("open", "") }
+            }
+          } else if len(notifRank) == 0 {
+            Column { fill: width; padding: 12; gap: 4
+              Text { text: "ZERO NOTIFICAÇÕES REGISTRADAS HOJE"; color: bone; fontSize: 11; bold: true }
+              Text { text: "O contador acumula automaticamente enquanto o launcher vê novas notificações."; color: ash; fontSize: 10 }
+            }
+          } else {
+            for i in range(min(15, len(notifRank))) {
+              let nr = notifRank[i]
+              let liveNotif = find(notif.items ?? [], m => m.app == nr.app)
+              let matched = find(apps ?? [], a => (liveNotif != null && a.package == liveNotif.package) || lower(a.name) == lower(nr.app))
+              let nIcon = matched.icon ?? liveNotif.icon
+              let npct = clamp(100 * nr.count / notifPeak, 6, 100)
+              let ncol = i == 0 ? sigRed : i == 1 ? amber : cyan
+              Column { fill: width; padding: [8, 6]; gap: 4; border: 1; borderColor: rule
+                onTap: { if matched != null { androidApp(matched.key) } else if liveNotif != null { notification("open", liveNotif.key) } }
+                Row { fill: width; align: center; gap: 7
+                  if nIcon != null {
+                    Box { size: 24; background: slab2; border: 1; borderColor: rule; align: center
+                      Image { src: nIcon; size: 16; tint: bone; label: nr.app }
+                    }
+                  } else {
+                    Box { size: 24; background: slab2; border: 1; borderColor: rule; align: center
+                      Text { text: upper(take(nr.app, 2)); color: bone; fontSize: 9; bold: true; align: center; fill: width }
+                    }
+                  }
+                  Text { text: nr.app; color: bone; fontSize: 12; bold: true; weight: 1; maxLines: 1 }
+                  Text { text: "${nr.count}×"; color: ncol; fontSize: 13; bold: true }
+                }
+                Canvas { fill: width; height: 4
+                  rect(0, 0, width, height, fill: slab3)
+                  rect(0, 0, width * npct / 100, height, fill: ncol)
+                }
+              }
+            }
+            Row { fill: width; padding: [8, 6]; justify: end
+              Text { text: "ZERAR CONTADOR DE HOJE"; color: steel; fontSize: 9; bold: true; padding: [6, 3]; background: slab2; border: 1; borderColor: rule; onTap: { notifCounts = {}; notifSeen = []; if todayStr != "" { dailyNotifs = set(dailyNotifs, todayStr, 0) }; haptic("light") } }
+            }
+          }
+        }
+      }
+
+      // 4. Bridge Status & Native Android Controls
+      if hasUsage {
+        Row { fill: width; gap: 6
+          if bridgeApp != null {
+            Text { text: "BRUTALISTUSAGE ↗"; weight: 1; align: center; background: slab2; border: 1; borderColor: ruleHi; color: lime; bold: true; fontSize: 10; padding: 10; onTap: androidApp(bridgeApp.key) }
+          }
+          Text { text: "ATUALIZAR ↻"; weight: 1; align: center; background: bone; color: bg; bold: true; fontSize: 10; padding: 10; onTap: refresh() }
+        }
+      } else {
+        Row { fill: width; gap: 6
+          if wellbeing != null {
+            Text { text: "BEM-ESTAR DIGITAL ↗"; weight: 1; align: center; background: slab2; border: 1; borderColor: ruleHi; color: bone; bold: true; fontSize: 10; padding: 10; onTap: androidApp(wellbeing.key) }
+          }
+          Text { text: "BATERIA / APPS ↗"; weight: 1; align: center; background: slab2; border: 1; borderColor: ruleHi; color: bone; bold: true; fontSize: 10; padding: 10; onTap: settings("battery") }
+        }
+      }
+    }
+  }
+}

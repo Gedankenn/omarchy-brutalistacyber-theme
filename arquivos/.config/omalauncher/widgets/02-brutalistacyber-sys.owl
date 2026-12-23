@@ -1,0 +1,371 @@
+widget "SYS·NET" {
+  meta { owl: 33; version: "1.0.0" }
+  page: 2
+  padding: 0
+  size: 6x10
+  requires { pacman: ["python"] }
+
+  source bat = android.battery
+  source power = android.power every 2s
+  source net = android.network every 2s
+  source sys = android.system every 5s
+  source modes = android.modes
+  source sim = android.sim
+  source audio = android.volume
+  source comp = android.compass
+  source env = android.environment
+  source sn = cmd("python3 ~/.local/lib/brutalistacyber/eng.py sysnet") every 10s json timeout 15s optional
+
+  // Power telemetry history (mW, mA, V, T)
+  let mw = power.watts == null ? null : round(power.watts * 1000)
+  state samples = []
+  every 2s {
+    if mw != null {
+      samples = drop(samples, max(0, len(samples) - 49)) + [{w: mw, a: power.current, v: bat.voltage, t: bat.temp}]
+    }
+  }
+  let ws = filter(map(samples, s => s.w), x => x != null)
+
+  // Network RX/TX rates
+  state traffic = [] persist
+  on net {
+    if old != null && value.uptime > old.uptime {
+      let dt = value.uptime - old.uptime
+      let down = value.rx != null && old.rx != null && value.rx >= old.rx ? (value.rx - old.rx) / dt : null
+      let up = value.tx != null && old.tx != null && value.tx >= old.tx ? (value.tx - old.tx) / dt : null
+      if dt <= 8 && down != null && up != null {
+        traffic = drop(traffic, max(0, len(traffic) - 49)) + [{down: down, up: up}]
+      }
+    }
+  }
+  let rx = last(traffic).down
+  let tx = last(traffic).up
+  let downloads = filter(map(traffic, r => r.down), v => v != null)
+  let uploads = filter(map(traffic, r => r.up), v => v != null)
+
+  // RAM history
+  state ramHistory = []
+  let mem = sys.memory
+  let ramPct = mem.used != null && mem.total > 0 ? round(100 * mem.used / mem.total, 1) : null
+  on sys first {
+    if len(ramHistory) == 0 && value.memory.used != null { ramHistory = [value.memory.used / 1048576] }
+  }
+  every 5s {
+    if mem.used != null {
+      ramHistory = drop(ramHistory, max(0, len(ramHistory) - 49)) + [mem.used / 1048576]
+    }
+  }
+
+  let diskPct = sys.storage != null && sys.storage.total > 0 ? round(100 * sys.storage.used / sys.storage.total) : 0
+  let bt = audio.output.type == "bluetooth"
+  let btLabel = !modes.bluetooth ? "OFF" : bt ? (audio.output.name ?? "Áudio BT") : "LIGADO"
+  let btBat = bt && audio.output.battery != null ? "${audio.output.battery}%" : (modes.bluetooth ? "SEM ÁUDIO" : "DESLIGADO")
+
+  state viewMode = "bat" // "bat" | "net" | "ram"
+
+  // Palette — BRUTALISTACYBER
+  let bg = "#090A0C"
+  let well = "#050608"
+  let slab = "#131518"
+  let slab2 = "#1B1E24"
+  let slab3 = "#262A32"
+  let rule = "#313640"
+  let ruleHi = "#5C6370"
+  let bone = "#EAE8E0"
+  let ash = "#9298A2"
+  let steel = "#565C68"
+  let sigRed = "#FF2E44"
+  let lime = "#B6FF2E"
+  let amber = "#FFB000"
+
+  component SecBar(idx, title, sub, acc = "#EAE8E0") {
+    Row { fill: width; background: slab2; border: 1; borderColor: rule; align: center
+      Text { text: idx; background: acc; color: acc == "#FF2E44" ? bone : bg; fontSize: 9; bold: true; padding: [6, 3] }
+      Text { text: title; color: bone; fontSize: 10; bold: true; padding: [7, 3]; weight: 1; maxLines: 1 }
+      if sub != "" { Text { text: sub; color: ash; fontSize: 9; padding: [7, 3]; maxLines: 1 } }
+    }
+  }
+
+  component PhosphorScope(data, col, tall, baseZero = false) {
+    Canvas { fill: width; height: tall
+      rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+      for r in range(1, 4) { line(1, height * r / 4, width - 1, height * r / 4, stroke: "#181C23", width: 1) }
+      for c in range(1, 6) { line(width * c / 6, 1, width * c / 6, height - 1, stroke: "#14171D", width: 1) }
+      if len(data) >= 2 {
+        let lo = baseZero ? 0 : (first(sort(data)) ?? 0)
+        let hi = baseZero ? max(1, last(sort(data)) ?? 1) : (last(sort(data)) ?? 1)
+        let sp = max(hi - lo, 0.001)
+        let n = len(data)
+        let padX = 4
+        let gw = width - padX * 2
+        let topY = 5
+        let botY = height - 4
+        let gh = botY - topY
+        let pts = map(range(n), i => [padX + (50 - n + i) * gw / 49, hi == lo ? height / 2 : botY - (data[i] - lo) / sp * gh])
+        let poly = pts + [[pts[n - 1][0], botY], [pts[0][0], botY]]
+        path(poly, closed: true, fill: linear(0, topY, 0, botY, [alpha(col, 0.25), alpha(col, 0.0)]))
+        path(pts, stroke: alpha(col, 0.16), width: 6, cap: round)
+        path(pts, stroke: alpha(col, 0.42), width: 3, cap: round)
+        path(pts, stroke: col, width: 1.6, cap: round)
+        let lx = pts[n - 1][0]
+        let ly = pts[n - 1][1]
+        circle(lx, ly, 4, fill: alpha(col, 0.45))
+        circle(lx, ly, 1.8, fill: bone)
+      }
+    }
+  }
+
+  Column {
+    fill: true
+    background: bg
+    padding: [9, 8]
+    gap: 5
+
+    // Top chrome
+    Row { fill: width; align: center; gap: 6
+      Text { text: "BRUTALISTACYBER // SYS·NET"; color: bone; bold: true; fontSize: 10; letterSpacing: 1 }
+      Canvas { weight: 1; height: 9
+        for j in range(20) { line(j * width / 20, 9, j * width / 20 + 4, 1, stroke: ruleHi, width: 1) }
+      }
+      Text { text: sys.uptime != null ? "UP ${fmtDuration(sys.uptime)}" : "ARM64"; color: ash; fontSize: 9; bold: true }
+      Text { text: "03/04"; background: sigRed; color: bone; fontSize: 9; bold: true; padding: [5, 2] }
+    }
+    Box { fill: width; height: 2; background: ruleHi }
+
+    // 1. Asymmetric Power Bento (36% Battery Monolith | 64% Power mW Phosphor Well)
+    SecBar { idx: "03.A"; title: "ENERGIA // CÉLULA & POTÊNCIA"; sub: "${bat.cycles ?? '—'} CICLOS · ${bat.temp ?? '—'}°C"; acc: sigRed }
+    Row { fill: width; gap: 5; onTap: { viewMode = "bat"; screen() }
+      // Left 36%: Industrial Battery Slab
+      Column { weight: 36; background: slab; border: 2; borderColor: ruleHi; padding: [7, 6]; gap: 3
+        Text { text: "BATERIA"; color: ash; fontSize: 8; bold: true }
+        Text { text: "${bat.level ?? '—'}%"; color: bone; fontSize: 28; bold: true; maxLines: 1 }
+        Text { text: bat.charging ? "CARREGANDO" : "EM USO"; color: bat.charging ? cyan : (bat.level <= 20 ? sigRed : lime); fontSize: 8; bold: true; background: slab2; padding: [4, 2] }
+        Canvas { fill: width; height: 9
+          let bp = bat.level ?? 0
+          let bc = bp <= 20 ? sigRed : lime
+          for k in range(12) {
+            let on = k < round(bp * 0.12)
+            if on { rect(k * width / 12, 0, width / 12 - 1.5, height, fill: alpha(bc, 0.3)) }
+            rect(k * width / 12, 1, width / 12 - 1.5, height - 2, fill: on ? bc : slab3)
+          }
+        }
+        Text { text: "${bat.voltage ?? '—'} V · ${bat.technology ?? 'LI'}"; color: ash; fontSize: 8; maxLines: 1 }
+      }
+      // Right 64%: Power mW Oscilloscope
+      Column { weight: 64; background: slab; border: 1; borderColor: ruleHi; padding: [7, 6]; gap: 3
+        Row { fill: width; align: center
+          Text { text: mw != null ? "${mw} mW" : "— mW"; color: bone; fontSize: 18; bold: true; weight: 1; maxLines: 1 }
+          Text { text: power.current != null ? "${round(power.current)} mA" : "—"; color: amber; fontSize: 10; bold: true }
+        }
+        PhosphorScope { data: ws; col: amber; tall: 56 }
+        Text { text: len(ws) < 2 ? "COLETANDO POTÊNCIA (2s)…" : "MÍN ${first(sort(ws))}  MÉD ${round(avg(ws))}  PICO ${last(sort(ws))} mW"; color: ash; fontSize: 8; bold: true; maxLines: 1 }
+      }
+    }
+
+    // 2. Network Dual-Trace Oscilloscope (RX Cyan + TX Red)
+    SecBar { idx: "03.B"; title: "REDE // OSCILOSCÓPIO RX · TX"; sub: "${modes.wifi ? 'WI-FI' : 'MÓVEL'} · ${sim.carrier ?? 'SIM'} ${sim.signal ?? '—'}/4" }
+    Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [7, 6]; gap: 4; onTap: { viewMode = "net"; screen() }
+      Row { fill: width; gap: 6
+        Row { weight: 1; align: center; gap: 5
+          Box { width: 3; height: 24; background: cyan }
+          Column { weight: 1
+            Text { text: "↓ RX RECEBIDO"; color: ash; fontSize: 8; bold: true }
+            Row { fill: width; align: center
+              Text { text: rx != null ? "${fmtBytes(rx)}/s" : "—"; color: bone; fontSize: 14; bold: true; weight: 1; maxLines: 1 }
+              Text { text: net.rx != null ? fmtBytes(net.rx) : ""; color: cyan; fontSize: 9; bold: true }
+            }
+          }
+        }
+        Box { width: 1; height: 26; background: rule }
+        Row { weight: 1; align: center; gap: 5
+          Box { width: 3; height: 24; background: sigRed }
+          Column { weight: 1
+            Text { text: "↑ TX ENVIADO"; color: ash; fontSize: 8; bold: true }
+            Row { fill: width; align: center
+              Text { text: tx != null ? "${fmtBytes(tx)}/s" : "—"; color: bone; fontSize: 14; bold: true; weight: 1; maxLines: 1 }
+              Text { text: net.tx != null ? fmtBytes(net.tx) : ""; color: sigRed; fontSize: 9; bold: true }
+            }
+          }
+        }
+      }
+      // Dual-trace Neon Phosphor Oscilloscope Canvas
+      Canvas { fill: width; height: 74
+        rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+        for r in range(1, 4) { line(1, height * r / 4, width - 1, height * r / 4, stroke: "#181C23", width: 1) }
+        for c in range(1, 8) { line(width * c / 8, 1, width * c / 8, height - 1, stroke: "#14171D", width: 1) }
+        let peakN = max(1024, max(last(sort(downloads)) ?? 0, last(sort(uploads)) ?? 0) * 1.15)
+        let padX = 4
+        let gw = width - padX * 2
+        let topY = 5
+        let botY = height - 4
+        let gh = botY - topY
+        if len(downloads) >= 2 {
+          let nd = len(downloads)
+          let rpts = map(range(nd), i => [padX + (50 - nd + i) * gw / 49, botY - downloads[i] / peakN * gh])
+          path(rpts + [[rpts[nd - 1][0], botY], [rpts[0][0], botY]], closed: true, fill: linear(0, topY, 0, botY, [alpha(cyan, 0.24), alpha(cyan, 0.0)]))
+          path(rpts, stroke: alpha(cyan, 0.16), width: 6, cap: round)
+          path(rpts, stroke: alpha(cyan, 0.42), width: 3, cap: round)
+          path(rpts, stroke: cyan, width: 1.6, cap: round)
+        }
+        if len(uploads) >= 2 {
+          let nu = len(uploads)
+          let tpts = map(range(nu), i => [padX + (50 - nu + i) * gw / 49, botY - uploads[i] / peakN * gh])
+          path(tpts + [[tpts[nu - 1][0], botY], [tpts[0][0], botY]], closed: true, fill: linear(0, topY, 0, botY, [alpha(sigRed, 0.22), alpha(sigRed, 0.0)]))
+          path(tpts, stroke: alpha(sigRed, 0.16), width: 6, cap: round)
+          path(tpts, stroke: alpha(sigRed, 0.42), width: 3, cap: round)
+          path(tpts, stroke: sigRed, width: 1.5, cap: round)
+        }
+      }
+      // Locked 4-cell network metadata strip
+      Row { fill: width; background: rule; gap: 1; border: 1; borderColor: rule
+        Column { weight: 34; background: slab2; padding: [5, 3]
+          Text { text: "IP LOCAL"; color: steel; fontSize: 7; bold: true }
+          Text { text: sn.ip ?? "—"; color: bone; fontSize: 9; bold: true; maxLines: 1 }
+        }
+        Column { weight: 22; background: slab2; padding: [5, 3]
+          Text { text: "VPN"; color: steel; fontSize: 7; bold: true }
+          Text { text: sn.vpn ?? "OFF"; color: (sn.vpn ?? "OFF") != "OFF" ? lime : ash; fontSize: 9; bold: true; maxLines: 1 }
+        }
+        Column { weight: 22; background: slab2; padding: [5, 3]
+          Text { text: "IFACE"; color: steel; fontSize: 7; bold: true }
+          Text { text: upper(sn.iface ?? "—"); color: bone; fontSize: 9; bold: true; maxLines: 1 }
+        }
+        Column { weight: 22; background: slab2; padding: [5, 3]
+          Text { text: "LOAD"; color: steel; fontSize: 7; bold: true }
+          Text { text: sn.load ?? "—"; color: cyan; fontSize: 9; bold: true; maxLines: 1 }
+        }
+      }
+    }
+
+    // 3. Asymmetric Compute Bento (60% RAM Live Well | 40% Storage & SoC)
+    SecBar { idx: "03.C"; title: "COMPUTE // RAM · DISCO · SOC"; sub: "${sys.cpu.cores ?? '—'} CORES · ${sys.display.hz ?? 60}HZ" }
+    Row { fill: width; gap: 5
+      // Left 60%: RAM
+      Column { weight: 60; background: slab; border: 1; borderColor: ruleHi; padding: [6, 5]; gap: 3; onTap: { viewMode = "ram"; screen() }
+        Row { fill: width; align: center
+          Text { text: ramPct != null ? "${ramPct}%" : "—"; color: bone; fontSize: 18; bold: true; weight: 1 }
+          Text { text: ramPct != null ? "${fmtBytes(mem.used)}/${fmtBytes(mem.total)}" : "RAM"; color: ash; fontSize: 9; bold: true }
+        }
+        PhosphorScope { data: ramHistory; col: cyan; tall: 44 }
+      }
+      // Right 40%: Storage & SoC
+      Column { weight: 40; background: slab2; border: 1; borderColor: ruleHi; padding: [6, 5]; gap: 3
+        Row { fill: width; align: center
+          Text { text: "DISCO"; color: ash; fontSize: 8; bold: true; weight: 1 }
+          Text { text: "${diskPct}%"; color: bone; fontSize: 13; bold: true }
+        }
+        Canvas { fill: width; height: 8
+          for k in range(14) {
+            rect(k * width / 14, 1, width / 14 - 1.5, height - 2, fill: k < round(diskPct * 0.14) ? bone : slab3)
+          }
+        }
+        Text { text: sys.storage != null ? "${fmtBytes(sys.storage.used)} / ${fmtBytes(sys.storage.total)}" : "—"; color: ash; fontSize: 8; bold: true; maxLines: 1 }
+        Box { fill: width; height: 1; background: rule }
+        Text { text: upper(sys.cpu.soc ?? sys.cpu.hardware ?? "ARM64"); color: bone; fontSize: 9; bold: true; maxLines: 1 }
+        Text { text: "ARCH LINUX PROOT"; color: steel; fontSize: 8; maxLines: 1 }
+      }
+    }
+
+    // 4. Asymmetric Bottom Bento (62% Top Procs | 38% Physical Sensors)
+    SecBar { idx: "03.D"; title: "PROCESSOS & SENSORES"; sub: "BTOP ↗" }
+    Row { fill: width; gap: 5
+      // Left 62%: Top Linux Processes
+      Column { weight: 62; background: slab; border: 1; borderColor: ruleHi; padding: [6, 5]; gap: 4; onTap: terminal("btop")
+        let plist = sn.procs ?? []
+        if len(plist) == 0 {
+          Text { text: "COLETANDO PROCESSOS…"; color: steel; fontSize: 10 }
+        } else {
+          for idxP in range(min(4, len(plist))) {
+            let p = plist[idxP]
+            let pc = idxP == 0 ? cyan : idxP == 1 ? lime : bone
+            Column { fill: width; gap: 2
+              Row { fill: width; align: center
+                Text { text: p.name; color: bone; fontSize: 10; bold: true; weight: 1; maxLines: 1 }
+                Text { text: "${round(p.cpu, 1)}%"; color: pc; fontSize: 9; bold: true; padding: [4, 0] }
+                Text { text: "${round(p.memMb)}M"; color: ash; fontSize: 9; width: 38; align: end }
+              }
+              Canvas { fill: width; height: 4
+                rect(0, 0, width, height, fill: slab3)
+                rect(0, 0, width * clamp(p.pct, 4, 100) / 100, height, fill: pc)
+              }
+            }
+          }
+        }
+      }
+      // Right 38%: Sensors Stack
+      Column { weight: 38; background: rule; gap: 1; border: 1; borderColor: ruleHi
+        Row { fill: width; background: slab; align: center; onTap: settings("bluetooth")
+          Box { width: 3; height: 34; background: bone }
+          Column { weight: 1; padding: [6, 3]
+            Text { text: "BLUETOOTH ↗"; color: ash; fontSize: 7; bold: true }
+            Text { text: btLabel; color: bone; fontSize: 10; bold: true; maxLines: 1 }
+            Text { text: btBat; color: cyan; fontSize: 8; bold: true; maxLines: 1 }
+          }
+        }
+        Row { fill: width; background: slab; align: center
+          Box { width: 3; height: 32; background: cyan }
+          Column { weight: 1; padding: [6, 3]
+            Text { text: "BÚSSOLA · MAG"; color: ash; fontSize: 7; bold: true }
+            Text { text: comp != null && comp.available && comp.heading != null ? "${round(comp.heading)}°" : "—"; color: bone; fontSize: 10; bold: true; maxLines: 1 }
+            Text { text: comp != null && comp.field != null ? "${round(comp.field)} µT" : "SEM SENSOR"; color: steel; fontSize: 8; maxLines: 1 }
+          }
+        }
+        Row { fill: width; background: slab; align: center
+          Box { width: 3; height: 26; background: amber }
+          Column { weight: 1; padding: [6, 3]
+            Text { text: "LUZ AMBIENTE"; color: ash; fontSize: 7; bold: true }
+            Text { text: env != null && env.light != null ? "${round(env.light)} lux" : "—"; color: bone; fontSize: 10; bold: true; maxLines: 1 }
+          }
+        }
+      }
+    }
+
+    Spacer { weight: 1 }
+
+    // Bottom Locked Mechanical Nav Bar
+    Row { fill: width; background: ruleHi; gap: 1; border: 2; borderColor: ruleHi
+      Text { text: "01 OPS"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:0") }
+      Text { text: "02 IA·ENG"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:1") }
+      Column { weight: 1; background: bone; onTap: launcher("page:2")
+        Box { fill: width; height: 3; background: sigRed }
+        Text { text: "03 SYS·NET"; fill: width; align: center; color: bg; bold: true; fontSize: 10; padding: [0, 6] }
+      }
+      Text { text: "04 DECK"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:3") }
+    }
+  }
+
+  screen {
+    title: viewMode == "ram" ? "BRUTALISTACYBER // RAM" : viewMode == "net" ? "BRUTALISTACYBER // REDE" : "BRUTALISTACYBER // ENERGIA"
+    Column { fill: true; scroll: true; background: bg; padding: 12; gap: 10
+      Row { fill: width; gap: 4
+        Text { text: "ENERGIA"; weight: 1; align: center; padding: 8; bold: true; fontSize: 11; background: viewMode == "bat" ? bone : slab2; color: viewMode == "bat" ? bg : ash; onTap: viewMode = "bat" }
+        Text { text: "REDE"; weight: 1; align: center; padding: 8; bold: true; fontSize: 11; background: viewMode == "net" ? bone : slab2; color: viewMode == "net" ? bg : ash; onTap: viewMode = "net" }
+        Text { text: "RAM"; weight: 1; align: center; padding: 8; bold: true; fontSize: 11; background: viewMode == "ram" ? bone : slab2; color: viewMode == "ram" ? bg : ash; onTap: viewMode = "ram" }
+      }
+      if viewMode == "bat" {
+        SecBar { idx: "BAT"; title: "${bat.level ?? '—'}% · ${bat.cycles ?? '—'} CICLOS"; sub: "${bat.temp ?? '—'}°C · ${bat.voltage ?? '—'}V"; acc: sigRed }
+        PhosphorScope { data: ws; col: amber; tall: 110 }
+        Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: 10; gap: 6
+          Text { text: "Potência: ${mw ?? '—'} mW  ·  Corrente: ${power.current != null ? round(power.current) : '—'} mA"; color: bone; fontSize: 12; bold: true }
+          Text { text: "Saúde: ${bat.health ?? '—'}  ·  Carga: ${power.charge != null ? round(power.charge) : '—'} mAh"; color: ash; fontSize: 12 }
+          Text { text: "Alimentação: ${bat.plugged ?? (bat.charging ? 'Carregando' : 'Bateria')}"; color: ash; fontSize: 12 }
+        }
+        Text { text: "CONFIGURAÇÕES DE BATERIA ↗"; fill: width; align: center; background: bone; color: bg; bold: true; padding: 11; onTap: settings("battery") }
+      } else if viewMode == "net" {
+        SecBar { idx: "RX"; title: "DOWNLOAD: ${rx != null ? fmtBytes(rx) + '/s' : '—'}"; sub: "TOTAL ${net.rx != null ? fmtBytes(net.rx) : '—'}"; acc: cyan }
+        PhosphorScope { data: downloads; col: cyan; tall: 96; baseZero: true }
+        SecBar { idx: "TX"; title: "UPLOAD: ${tx != null ? fmtBytes(tx) + '/s' : '—'}"; sub: "TOTAL ${net.tx != null ? fmtBytes(net.tx) : '—'}"; acc: sigRed }
+        PhosphorScope { data: uploads; col: sigRed; tall: 96; baseZero: true }
+        Text { text: "CONFIGURAÇÕES DE REDE ↗"; fill: width; align: center; background: bone; color: bg; bold: true; padding: 11; onTap: settings("internet") }
+      } else {
+        SecBar { idx: "RAM"; title: "MEMÓRIA: ${ramPct ?? '—'}%"; sub: "${len(ramHistory)} AMOSTRAS"; acc: cyan }
+        PhosphorScope { data: ramHistory; col: cyan; tall: 120 }
+        Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: 10; gap: 6
+          Text { text: "Em uso: ${mem.used != null ? round(mem.used / 1048576, 1) : '—'} MiB"; color: bone; fontSize: 12; bold: true }
+          Text { text: "Disponível: ${mem.available != null ? round(mem.available / 1048576, 1) : '—'} MiB"; color: ash; fontSize: 12 }
+          Text { text: "Total: ${mem.total != null ? round(mem.total / 1048576, 1) : '—'} MiB"; color: ash; fontSize: 12 }
+        }
+      }
+    }
+  }
+}

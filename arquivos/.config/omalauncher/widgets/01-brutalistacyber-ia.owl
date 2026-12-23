@@ -1,0 +1,370 @@
+widget "IA·ENG" {
+  meta { owl: 33; version: "1.0.0" }
+  page: 1
+  padding: 0
+  size: 6x10
+  requires { pacman: ["curl", "python"] }
+
+  source now = clock every 1m
+  source agents = android.agents
+  source phoneApps = android.apps
+
+  // Real AI token & quota sources
+  source usage = cmd("python3 ~/.local/lib/brutalistacyber/painel.py usage") every 2m json timeout 25s optional
+  source codex = cmd("python3 ~/.local/lib/brutalistacyber/painel.py codex") every 5m json timeout 25s optional
+  source gemini = cmd("python3 ~/.local/lib/brutalistacyber/painel.py gemini") every 5m json timeout 25s optional
+
+  // Engineering telemetry (GitHub viewer + ICMP/API/Pacman/Market)
+  source gh = cmd("python3 ~/.local/lib/brutalistacyber/eng.py github") every 10m json timeout 25s optional
+  source radar = cmd("python3 ~/.local/lib/brutalistacyber/eng.py radar") every 2m json timeout 20s optional
+
+  let grokApp = find(phoneApps ?? [], a => lower(a.name) == "grok" || a.package == "ai.x.grok")
+  let grokAgent = find(agents.installed ?? [], a => lower(a.bin) == "grok")
+  let agyAgent = find(agents.installed ?? [], a => lower(a.bin) == "agy")
+  let codexAgent = find(agents.installed ?? [], a => lower(a.bin) == "codex")
+  let ocAgent = find(agents.installed ?? [], a => lower(a.bin) == "opencode")
+
+  let cx = codex.windows ?? []
+  let cx5h = find(cx, w => w.minutes == 300)
+  let cxWeek = find(cx, w => w.minutes == 10080)
+  let gm = find(gemini.windows ?? [], g => g.window == "weekly" && contains(g.name, "Gemini"))
+  let records = usage.rows ?? []
+  let known = filter(records, r => r.total != null)
+  let amount = sum(known, r => r.total)
+  let weekSum = sum(known, r => r.week)
+  let days = map(range(14), j => sum(records, r => r.days[j] ?? 0))
+  let peak = max(1, last(sort(days)) ?? 1)
+  state chosen = 13
+
+  // Palette — BRUTALISTACYBER
+  let bg = "#090A0C"
+  let well = "#050608"
+  let slab = "#131518"
+  let slab2 = "#1B1E24"
+  let slab3 = "#262A32"
+  let rule = "#313640"
+  let ruleHi = "#5C6370"
+  let bone = "#EAE8E0"
+  let ash = "#9298A2"
+  let steel = "#565C68"
+  let sigRed = "#FF2E44"
+  let lime = "#B6FF2E"
+  let amber = "#FFB000"
+  let tones = [sigRed, cyan, lime, ash, amber]
+
+  component SecBar(idx, title, sub, acc = "#EAE8E0") {
+    Row { fill: width; background: slab2; border: 1; borderColor: rule; align: center
+      Text { text: idx; background: acc; color: acc == "#FF2E44" ? bone : bg; fontSize: 9; bold: true; padding: [6, 3] }
+      Text { text: title; color: bone; fontSize: 10; bold: true; padding: [7, 3]; weight: 1; maxLines: 1 }
+      if sub != "" { Text { text: sub; color: ash; fontSize: 9; padding: [7, 3]; maxLines: 1 } }
+    }
+  }
+
+  component MechQuota(label, used, reset, col, glow = false) {
+    Column { fill: width; gap: 2
+      let valid = used != null && (reset == null || reset > now)
+      let pct = valid ? clamp(used, 0, 100) : 0
+      Row { fill: width; align: center; gap: 4
+        Text { text: label; color: bone; fontSize: 10; bold: true }
+        Text { text: reset == null ? "—" : reset <= now ? "↻" : fmtTime(reset, "dd/MM HH:mm"); color: steel; fontSize: 9; weight: 1; maxLines: 1 }
+        Text { text: valid ? "${round(pct)}%" : "—"; color: col; fontSize: 11; bold: true }
+      }
+      Canvas { fill: width; height: 8
+        let segs = 20
+        let fillN = valid ? (pct > 0 ? max(1, round(pct * segs / 100)) : 0) : 0
+        for k in range(segs) {
+          let sx = k * width / segs
+          let sw = width / segs - 1.5
+          if k < fillN {
+            if glow { rect(sx - 0.5, 0, sw + 1, height, fill: alpha(col, 0.30)) }
+            rect(sx, 1, sw, height - 2, fill: col)
+          } else {
+            rect(sx, 1, sw, height - 2, fill: slab3)
+          }
+        }
+      }
+    }
+  }
+
+  Column {
+    fill: true
+    background: bg
+    padding: [9, 8]
+    gap: 5
+
+    // Top chrome
+    Row { fill: width; align: center; gap: 6
+      Text { text: "BRUTALISTACYBER // IA·ENG"; color: bone; bold: true; fontSize: 10; letterSpacing: 1 }
+      Canvas { weight: 1; height: 9
+        for j in range(24) { line(j * width / 24, 9, j * width / 24 + 4, 1, stroke: ruleHi, width: 1) }
+      }
+      Text { text: "02/04"; background: sigRed; color: bone; fontSize: 9; bold: true; padding: [5, 2] }
+    }
+    Box { fill: width; height: 2; background: ruleHi }
+
+    // 1. Asymmetric Inverted Monolith Header
+    Row { fill: width; gap: 5; onTap: screen()
+      Column { weight: 43; background: bone; padding: [8, 5]; gap: 0
+        Text { text: "TELEMETRIA IA"; color: steel; fontSize: 8; bold: true }
+        Text { text: "IA // ENG"; color: bg; fontSize: 22; bold: true; letterSpacing: -1; maxLines: 1 }
+      }
+      Row { weight: 57; background: slab; border: 2; borderColor: ruleHi; padding: [8, 5]; align: center
+        Column { weight: 1; gap: 0
+          Text { text: "TOKENS LOCAIS"; color: ash; fontSize: 8; bold: true }
+          Text { text: len(known) == 0 ? "—" : (amount >= 1000000 ? fmtNum(amount / 1000000, 2) + "M" : fmtNum(amount, {compact: true})); color: bone; fontSize: 22; bold: true; maxLines: 1 }
+        }
+        Column { align: end; gap: 1
+          Text { text: len(known) == 0 ? "—" : "+${weekSum >= 1000000 ? fmtNum(weekSum / 1000000, 2) + 'M' : fmtNum(weekSum, {compact: true})} SEM"; color: lime; fontSize: 9; bold: true; background: slab2; padding: [4, 2] }
+          Text { text: usage.stamp != null ? "SYNC ${fmtTime(usage.stamp, 'HH:mm')} ↗" : "DETALHES ↗"; color: steel; fontSize: 8; bold: true }
+        }
+      }
+    }
+
+    // 2. Recessed Neon Phosphor Well: 14-Day Stacked Tokens + Trend Line
+    Column { fill: width; gap: 3; onTap: screen()
+      SecBar { idx: "02.A"; title: "TOKENS · 14 DIAS"; sub: "CODEX · GEMINI · OPENCODE" }
+      Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: [6, 5]; gap: 3
+        Canvas { fill: width; height: 76
+          rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+          for r in range(1, 4) { line(1, height * r / 4, width - 1, height * r / 4, stroke: "#181C23", width: 1) }
+          for c in range(1, 7) { line(width * c / 7, 1, width * c / 7, height - 1, stroke: "#14171D", width: 1) }
+
+          if len(records) > 0 {
+            let padX = 6
+            let gw = width - padX * 2
+            let step = gw / 14
+            let bw = step * 0.62
+            let topY = 8
+            let botY = height - 4
+            let gh = botY - topY
+
+            for j in range(14) {
+              let bx = padX + j * step + (step - bw) / 2
+              for k in range(min(4, len(records))) {
+                let base = sum(take(records, k), r => r.days[j] ?? 0)
+                let v = records[k].days[j] ?? 0
+                if v > 0 {
+                  let y0 = botY - (base + v) / peak * gh
+                  let bh = v / peak * gh
+                  let col = tones[k] ?? ash
+                  rect(bx - 0.5, y0, bw + 1, bh, fill: alpha(col, 0.28))
+                  rect(bx, y0 + 0.5, bw, max(1, bh - 0.5), fill: col)
+                }
+              }
+            }
+            // Neon envelope line over peaks
+            let envPts = map(range(14), j => [padX + j * step + step / 2, botY - days[j] / peak * gh - 2])
+            path(envPts, stroke: alpha(bone, 0.25), width: 4, cap: round)
+            path(envPts, stroke: bone, width: 1.2, cap: round)
+            let lx = padX + 13 * step + step / 2
+            let ly = botY - days[13] / peak * gh - 2
+            circle(lx, ly, 4, fill: alpha(lime, 0.45))
+            circle(lx, ly, 2, fill: bone)
+          }
+        }
+        Row { fill: width; gap: 8; align: center
+          for k in range(min(4, len(records))) {
+            Row { align: center; gap: 3
+              Box { size: 6; background: tones[k] ?? ash }
+              Text { text: upper(records[k].name); color: ash; fontSize: 8; bold: true }
+            }
+          }
+          Spacer { weight: 1 }
+          Text { text: "↻"; color: bone; fontSize: 11; bold: true; onTap: refresh() }
+        }
+      }
+    }
+
+    // 3. Asymmetric Middle Bento: 54% Quotas | 46% Dense Swiss Token Table
+    SecBar { idx: "02.B"; title: "COTAS ATIVAS & MATRIZ"; sub: "SYNC 5M"; acc: sigRed }
+    Row { fill: width; gap: 5; onTap: screen()
+      // Left 54%: Mechanical Quotas
+      Column { weight: 54; background: slab; border: 1; borderColor: ruleHi; padding: [7, 6]; gap: 7
+        MechQuota { label: "CODEX 5H"; used: cx5h.used; reset: cx5h.reset; col: bone; glow: false }
+        MechQuota { label: "CODEX 7D"; used: cxWeek.used; reset: cxWeek.reset; col: cyan; glow: true }
+        MechQuota { label: "GEMINI 7D"; used: gm.paused ? null : gm.used; reset: gm.reset; col: (gm.used ?? 0) >= 75 ? sigRed : lime; glow: true }
+      }
+      // Right 46%: Swiss Table (SEM / TOTAL)
+      Column { weight: 46; background: slab; border: 1; borderColor: ruleHi
+        Row { fill: width; background: slab2; padding: [6, 4]
+          Text { text: "ORIGEM"; color: ash; fontSize: 8; bold: true; weight: 1 }
+          Text { text: "SEM"; color: ash; fontSize: 8; bold: true; width: 42; align: end }
+          Text { text: "TOTAL"; color: bone; fontSize: 8; bold: true; width: 46; align: end }
+        }
+        for k in range(min(4, len(records))) {
+          let it = records[k]
+          Row { fill: width; align: center; padding: [6, 3]; border: 1; borderColor: rule
+            Box { width: 3; height: 10; background: tones[k] ?? ash }
+            Text { text: it.name; color: bone; fontSize: 9; bold: true; weight: 1; padding: [4, 0]; maxLines: 1 }
+            Text { text: it.week == null ? "—" : it.week >= 1000000 ? fmtNum(it.week / 1000000, 1) + "M" : fmtNum(it.week, {compact: true}); color: ash; fontSize: 9; width: 42; align: end; maxLines: 1 }
+            Text { text: it.total == null ? "—" : it.total >= 1000000 ? fmtNum(it.total / 1000000, 1) + "M" : fmtNum(it.total, {compact: true}); color: bone; fontSize: 9; bold: true; width: 46; align: end; maxLines: 1 }
+          }
+        }
+      }
+    }
+
+    // 4. GitHub viewer: 28% KPI 2x2 | 72% Recessed Neon Phosphor Heatmap
+    SecBar { idx: "02.C"; title: gh.login != null && gh.login != "github" ? "GITHUB // @${upper(gh.login)}" : "GITHUB"; sub: "CI ${gh.ci ?? '—'} · STK ${gh.streak ?? 0}D" }
+    Row { fill: width; gap: 5; onTap: url(gh.login != null && gh.login != "github" ? "https://github.com/${gh.login}" : "https://github.com")
+      // Left 2x2 KPIs
+      Column { weight: 28; background: rule; gap: 1; border: 1; borderColor: ruleHi
+        Row { fill: width; gap: 1
+          Column { weight: 1; background: slab; padding: [5, 5]
+            Text { text: "CMT 7D"; color: ash; fontSize: 7; bold: true }
+            Text { text: "${gh.commits7d ?? '—'}"; color: bone; fontSize: 14; bold: true }
+          }
+          Column { weight: 1; background: slab; padding: [5, 5]
+            Text { text: "PRs"; color: ash; fontSize: 7; bold: true }
+            Text { text: "${gh.prs ?? '—'}"; color: cyan; fontSize: 14; bold: true }
+          }
+        }
+        Row { fill: width; gap: 1
+          Column { weight: 1; background: slab; padding: [5, 5]
+            Text { text: "CI"; color: ash; fontSize: 7; bold: true }
+            Text { text: gh.ci ?? "—"; color: gh.ci == "FAIL" ? sigRed : lime; fontSize: 12; bold: true; maxLines: 1 }
+          }
+          Column { weight: 1; background: slab; padding: [5, 5]
+            Text { text: "STK"; color: ash; fontSize: 7; bold: true }
+            Text { text: "${gh.streak ?? 0}D"; color: sigRed; fontSize: 13; bold: true }
+          }
+        }
+      }
+      // Right 72%: Recessed 25x7 Neon Phosphor Commit Matrix
+      Box { weight: 72; background: slab; border: 1; borderColor: ruleHi; padding: 5
+        Canvas { fill: width; height: 74
+          rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+          let cells = gh.cells ?? []
+          let colsM = 25
+          let rowsM = 7
+          let padX = 4
+          let padY = 4
+          let cwM = (width - padX * 2) / colsM
+          let chM = (height - padY * 2) / rowsM
+          let s = min(cwM, chM) - 1.5
+          let ox = (width - colsM * (s + 1.5)) / 2
+          let oy = (height - rowsM * (s + 1.5)) / 2
+          for c in range(colsM) {
+            for r in range(rowsM) {
+              let lv = cells[c * 7 + r] ?? 0
+              let cx = ox + c * (s + 1.5)
+              let cy = oy + r * (s + 1.5)
+              let fc = lv == 0 ? "#161A20" : lv == 1 ? "#223E22" : lv == 2 ? "#4A9424" : lv == 3 ? lime : cyan
+              if lv >= 3 { rect(cx - 1, cy - 1, s + 2, s + 2, fill: alpha(fc, 0.35)) }
+              rect(cx, cy, s, s, fill: fc)
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Engineer Radar (3 Locked Micro-Blocks)
+    SecBar { idx: "02.D"; title: "RADAR ENG // LATÊNCIA · ARCH · MERCADO"; sub: "LIVE" }
+    Row { fill: width; gap: 5
+      // Block 1: ICMP + Neon Sparkline
+      Column { weight: 42; background: slab; border: 1; borderColor: ruleHi; padding: [6, 5]; gap: 2; onTap: refresh()
+        Row { fill: width; align: center
+          Text { text: "ICMP 1.1.1.1"; color: ash; fontSize: 8; bold: true; weight: 1 }
+          Text { text: radar.pingMs != null ? "${round(radar.pingMs)}ms" : "—"; color: lime; fontSize: 12; bold: true }
+        }
+        Canvas { fill: width; height: 32
+          rect(0, 0, width, height, fill: well, stroke: rule, width: 1)
+          let ph = radar.pingHist ?? []
+          if len(ph) >= 2 {
+            let hi = max(20, (last(sort(ph)) ?? 50) * 1.15)
+            let lo = max(0, (first(sort(ph)) ?? 0) * 0.85)
+            let sp = max(1, hi - lo)
+            let nP = len(ph)
+            let pts = map(range(nP), i => [3 + i * (width - 6) / (nP - 1), height - 3 - (ph[i] - lo) / sp * (height - 7)])
+            path(pts, stroke: alpha(lime, 0.25), width: 4.5, cap: round)
+            path(pts, stroke: lime, width: 1.5, cap: round)
+          } else {
+            line(3, height / 2, width - 3, height / 2, stroke: alpha(lime, 0.5), width: 1.2)
+          }
+        }
+      }
+      // Block 2: API + Pacman
+      Column { weight: 30; background: slab; border: 1; borderColor: ruleHi; padding: [6, 5]; gap: 2; onTap: terminal("pacman -Qu; exec bash")
+        Text { text: "API GH"; color: ash; fontSize: 8; bold: true }
+        Text { text: radar.apiOk ? "200 · ${radar.apiMs}ms" : "OFFLINE"; color: radar.apiOk ? lime : sigRed; fontSize: 10; bold: true; maxLines: 1 }
+        Box { fill: width; height: 1; background: rule }
+        Text { text: "PACMAN"; color: steel; fontSize: 8; bold: true }
+        Text { text: radar.updates != null ? "${radar.updates} UPD" : "—"; color: bone; fontSize: 11; bold: true; maxLines: 1 }
+      }
+      // Block 3: USD/BRL + BTC
+      Column { weight: 28; background: slab2; border: 1; borderColor: ruleHi; padding: [6, 5]; gap: 2; onTap: refresh()
+        Text { text: "USD/BRL"; color: ash; fontSize: 8; bold: true }
+        Text { text: radar.usdBrl != null ? fmtNum(radar.usdBrl, 2) : "—"; color: bone; fontSize: 12; bold: true; maxLines: 1 }
+        Box { fill: width; height: 1; background: rule }
+        Text { text: "BTC"; color: ash; fontSize: 8; bold: true }
+        Text { text: radar.btcUsd != null ? "${round(radar.btcUsd / 1000, 1)}k" : "—"; color: amber; fontSize: 12; bold: true; maxLines: 1 }
+      }
+    }
+
+    // 6. Mechanical Agent Keycap Bar
+    Row { fill: width; background: ruleHi; gap: 1; border: 2; borderColor: ruleHi
+      Text { text: "AGY"; weight: 1; align: center; background: bone; color: bg; bold: true; fontSize: 10; padding: [0, 8]; onTap: { if agyAgent != null { open(agyAgent.key) } else { terminal("agy") } } }
+      Text { text: "CODEX"; weight: 1; align: center; background: slab2; color: bone; bold: true; fontSize: 10; padding: [0, 8]; onTap: { if codexAgent != null { open(codexAgent.key) } else { terminal("codex") } } }
+      Text { text: "OPENC"; weight: 1; align: center; background: slab2; color: bone; bold: true; fontSize: 10; padding: [0, 8]; onTap: { if ocAgent != null { open(ocAgent.key) } else { terminal("opencode") } } }
+      Text { text: "GROK"; weight: 1; align: center; background: slab2; color: bone; bold: true; fontSize: 10; padding: [0, 8]; onTap: { if grokApp != null { androidApp(grokApp.key) } else if grokAgent != null { open(grokAgent.key) } else { url("https://grok.com/") } } }
+      Text { text: ">_ SH"; weight: 1; align: center; background: sigRed; color: bone; bold: true; fontSize: 10; padding: [0, 8]; onTap: terminal("bash -l") }
+    }
+
+    Spacer { weight: 1 }
+
+    // Bottom Locked Mechanical Nav Bar
+    Row { fill: width; background: ruleHi; gap: 1; border: 2; borderColor: ruleHi
+      Text { text: "01 OPS"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:0") }
+      Column { weight: 1; background: bone; onTap: launcher("page:1")
+        Box { fill: width; height: 3; background: sigRed }
+        Text { text: "02 IA·ENG"; fill: width; align: center; color: bg; bold: true; fontSize: 10; padding: [0, 6] }
+      }
+      Text { text: "03 SYS·NET"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:2") }
+      Text { text: "04 DECK"; weight: 1; align: center; background: slab; color: ash; bold: true; fontSize: 10; padding: [0, 8]; onTap: launcher("page:3") }
+    }
+  }
+
+  screen {
+    title: "BRUTALISTACYBER // TOKENS & COTAS"
+    Column { fill: true; scroll: true; background: bg; padding: 12; gap: 10
+      SecBar { idx: "02.A"; title: "TOKENS POR DIA (14 DIAS)"; sub: "TOQUE NAS BARRAS"; acc: sigRed }
+      if len(records) > 0 {
+        Row { fill: width; align: center
+          Text { text: fmtTime((usage.stamp ?? now) - (13 - chosen) * 86400, "EEE dd/MM"); color: ash; fontSize: 13; weight: 1; bold: true }
+          Text { text: fmtNum(days[chosen]); color: bone; bold: true; fontSize: 22 }
+        }
+        Row { fill: width; gap: 2
+          for j in range(14) {
+            Column { weight: 1; gap: 2; onTap: chosen = j
+              Canvas { fill: width; height: 96
+                rect(0, 0, width, height, fill: j == chosen ? slab2 : well)
+                for k in range(len(records)) {
+                  let base = sum(take(records, k), r => r.days[j] ?? 0)
+                  let v = records[k].days[j] ?? 0
+                  if v > 0 {
+                    rect(1, height * (1 - (base + v) / peak), width - 2, height * v / peak, fill: tones[k] ?? ash)
+                  }
+                }
+              }
+              Text { text: fmtTime((usage.stamp ?? now) - (13 - j) * 86400, "dd"); fill: width; align: center; fontSize: 9; padding: [0, 3]; color: j == chosen ? bg : ash; background: j == chosen ? bone : slab }
+            }
+          }
+        }
+      }
+      SecBar { idx: "02.B"; title: "COTAS DA CONTA"; sub: "HORA LOCAL" }
+      Column { fill: width; background: slab; border: 1; borderColor: ruleHi; padding: 10; gap: 10
+        for w in cx {
+          MechQuota { label: w.minutes == 10080 ? "CODEX · 7 DIAS" : "CODEX · ${round(w.minutes / 60, 1)}H"; used: w.used; reset: w.reset; col: cyan; glow: true }
+        }
+        for g in gemini.windows ?? [] {
+          if !g.paused {
+            MechQuota { label: "GEMINI · ${upper(g.window)}"; used: g.used; reset: g.reset; col: (g.used ?? 0) >= 75 ? sigRed : lime; glow: true }
+          }
+        }
+      }
+      Row { fill: width; gap: 6
+        Text { text: "ATUALIZAR ↻"; weight: 1; align: center; background: bone; color: bg; bold: true; padding: 11; onTap: refresh() }
+        Text { text: "AGENTES +"; weight: 1; align: center; background: sigRed; color: bone; bold: true; padding: 11; onTap: launcher("agents") }
+      }
+    }
+  }
+}

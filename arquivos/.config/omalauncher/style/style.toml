@@ -1,0 +1,60 @@
+# brutalistacyber
+version = 1
+theme = "brutalistacyber"
+background = "brutalistacyber.png"
+font = "JetBrains Mono"
+
+[home]
+app-tiles = true
+recent-apps = true
+empty-page-left = false
+empty-page-right = false
+home-page = 0
+columns = 6
+
+[widgets]
+gaps-in = 4
+gaps-out = 6
+opacity = 1.0
+frost = false
+border-width = 1
+border = "#313640"
+border-focused = "#5C6370"
+
+[screens]
+gaps-out = 6
+border-width = 1
+
+[keybar]
+gaps-out = 6
+border-width = 1
+
+[icons]
+monochrome = true
+
+[corners]
+scale = 0
+
+[status-bar]
+shown = true
+framed = false
+background = "#090A0C"
+opacity = 1.0
+
+[navigation-bar]
+framed = false
+background = "#090A0C"
+opacity = 1.0
+
+[terminal]
+font = "JetBrains Mono"
+text = 12
+keyboard-suggestions = true
+
+[window]
+keyboard-button = true
+
+[gestures]
+swipe-up = "drawer.owl"
+swipe-down = "controls.owl"
+double-tap = "none"
